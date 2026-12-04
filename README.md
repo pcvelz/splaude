@@ -115,7 +115,9 @@ that model's exact shape.
 | Qwen3.6-35B-A3B | `unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M` |
 | Ornith-1.5-122B | `unsloth/Ornith-1.5-122B-GGUF:UD-Q4_K_XL` |
 | Flint | `unsloth/flint-GGUF:UD-Q4_K_XL` |
+| Inkling-2-Mini | `unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M` |
 | Ternary Bonsai 2 | `prism-ml/Ternary-Bonsai-2-27B-gguf:PQ2_0` (7.2 GB) |
+| Ternary Bonsai 2.5 | `prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0` (7.2 GB) |
 
 Each model loads in many sizes, 1-bit to 8-bit GGUF and 2-bit to 8-bit MLX,
 so smaller Macs can run a smaller version. Full list: [models](docs/models.md).

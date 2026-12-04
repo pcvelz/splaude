@@ -35,7 +35,7 @@ from server import llama_cpp_compat as compat_wiring
 from server import protocol as wire
 from server import runtime as engine_runtime
 from server import server as api
-from server.chat_format import FLINT, QWEN
+from server.chat_format import FLINT, INKLING2, QWEN
 from server.chat_templates import ChatTemplates
 from server.dialects import responses as responses_dialect
 from server.lru import LRUCache
@@ -48,10 +48,11 @@ FOREVER = math.inf
 # (QwenTargetDimensions::nativeContextTokens).
 NATIVE_CONTEXT = 262144
 # The vocabulary and stop tokens the engine of each chat format's targets
-# announces in Ready (runtime/model/Qwen3_8.hpp, Flint.hpp).
+# announces in Ready (runtime/model/Qwen3_8.hpp, Flint.hpp, Inkling2Loop.hpp).
 ENGINE_TOKENS = {
     QWEN: (248_320, (248_044, 248_046)),
     FLINT: (150_144, (150_001, 150_003, 150_005, 150_018)),
+    INKLING2: (201_024, (200_006,)),
 }
 
 
@@ -339,12 +340,21 @@ class Plan:
         self.matched_tokens = matched_tokens
         self.logits = logits
         # What the start found beside matched_tokens: prefix tokens, state
-        # source and lost state; by default the matched prefix, in RAM.
-        self.start = start or (
+        # source and lost state; by default the matched prefix, in RAM. Its
+        # reuse end follows from them, as the engine's does without a failed
+        # read: nothing matched, KV past the state, or the prefix's end.
+        prefix, source, lost = start or (
             matched_tokens,
             wire.StateSource.MEMORY if matched_tokens else wire.StateSource.NONE,
             False,
         )
+        if not prefix:
+            end = (wire.ReuseEnd.NOTHING_MATCHED, 0)
+        elif prefix > matched_tokens:
+            end = (wire.ReuseEnd.KV_WITHOUT_STATE, prefix - matched_tokens)
+        else:
+            end = (wire.ReuseEnd.PREFIX_END, prefix)
+        self.start = (prefix, source, lost, *end)
         self.started = threading.Event()
         self.release = threading.Event()
         if not block:
@@ -873,6 +883,38 @@ def send_success(process, call, *, lane=0, tokens=(10, 11, 12)):
     )
 
 
+@contextlib.contextmanager
+def starts_read_late(runtime, until):
+    """Within the block, `runtime`'s reader takes an engine's StartEvent only
+    once the event `until(generation)` gives for that engine is set and no
+    write holds the write lock, so that what a write meets as the engine dies
+    comes before the reader reads the engine's end; where `until` gives None,
+    it reads as it comes. Each wait has 2 s: one that runs out staged no race,
+    and the block then fails."""
+    dispatch = runtime._dispatch_message
+    missed = []
+
+    def read_late(generation, message):
+        held = until(generation) if isinstance(message, wire.StartEvent) else None
+        if held is not None:
+            if not held.wait(2):
+                missed.append(f"generation {generation}'s event")
+            elif runtime._write_lock.acquire(timeout=2):
+                runtime._write_lock.release()
+            else:
+                missed.append(f"the write lock after generation {generation}'s event")
+        dispatch(generation, message)
+
+    try:
+        with mock.patch.object(runtime, "_dispatch_message", side_effect=read_late):
+            yield
+    finally:
+        if missed:
+            raise AssertionError(
+                f"the reader was not held: waiting for {', '.join(missed)} timed out"
+            )
+
+
 class FakeConstraintFactory:
     def __init__(self):
         self.grammars = []
@@ -923,16 +965,18 @@ def main_args(**overrides):
             "idle_release": None,
             "max_cache_disk": None,
             "max_cache_disk_writes": 0,
+            "cache_history_spacing": serve_options.DEFAULT_CACHE_HISTORY_SPACING,
             "persistent_cache": False,
             "cache_dir": None,
             "decode_share": None,
             "max_concurrent_requests": serve_options.DEFAULT_CONCURRENT_REQUESTS,
             "disable_ane": False,
             "recalibrate_ane": False,
-            "activations": "auto",
+            "activations": None,
             "verify_rows": "auto",
             "max_image_pixels": images.MAX_PIXELS,
             "request_timeout": None,
+            "shutdown_timeout": serve_options.DEFAULT_SHUTDOWN_TIMEOUT,
             "queue_size": 1,
             "host": "127.0.0.1",
             "allowed_host": [],
@@ -946,6 +990,7 @@ def main_args(**overrides):
             "ple_memory": None,
             "expert_memory": None,
             "sparse_kv_memory": None,
+            "weights": "original",
             "kv_format": "int8",
             "state_format": "fp32",
             "cached_states": "int8",

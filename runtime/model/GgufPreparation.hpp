@@ -55,12 +55,30 @@ void writeGgufImage(metal::MetalBackend &backend, const metal::MetalBuffer &imag
 // writeGgufImage writes it, then `checkUnchanged` finds the sources it was
 // planned from unwritten since. The image holds both, to write it again on a
 // restore. Its record declares the image's resident bytes
-// (gguf::Image::residentBytes).
+// (gguf::Image::residentBytes) and its formats (gguf::imageFormats).
 [[nodiscard]] WeightFile loadImage(metal::MetalBackend &backend, WeightImages &images, std::string_view prefix,
                                    std::shared_ptr<const gguf::Image> plan, std::function<void()> checkUnchanged);
 // The record loadImage gives `plan`, for an image whose rows stream instead.
 [[nodiscard]] WeightFileRecord imageRecord(const WeightImages &images, std::string_view prefix,
                                            const gguf::Image &plan);
+
+// Whether every 32 values of a tensor of `values` BF16 or F16 values (ggml
+// type `type`) at data offset `offset` of `file`, a GGUF's or a checkpoint's,
+// are exactly an MXFP8 block's (gguf::mxfp8Block), read on a thread per core
+// the first time a process asks: a start's gguf::PlanOptions::exactlyMxfp8.
+[[nodiscard]] bool exactlyMxfp8(const WeightSource &file, uint64_t offset, uint64_t values, uint32_t type);
+// Whether every one of `values` F32 values at data offset `offset` of `file`
+// is a BF16 value (exactBfloat16), read as exactlyMxfp8 reads: a start's
+// gguf::PlanOptions::exactlyBfloat16.
+[[nodiscard]] bool exactlyBfloat16(const WeightSource &file, uint64_t offset, uint64_t values);
+// `options` with the readers of the values a start's plan holds exactly in
+// fewer bytes (exactlyMxfp8, exactlyBfloat16), which its sizing and its load
+// plan with alike.
+[[nodiscard]] inline gguf::PlanOptions readingValues(gguf::PlanOptions options) {
+  options.exactlyMxfp8 = exactlyMxfp8;
+  options.exactlyBfloat16 = exactlyBfloat16;
+  return options;
+}
 
 // Rows [first, first + count) of a repack (its sources' rows in order), whole
 // and back to back into `to`, count * ggufRowBytes(format, columns) bytes:
@@ -87,11 +105,11 @@ struct PlaneRows final {
   uint64_t offset = 0;
   uint64_t rowBytes = 0;
 };
-// The planes of a repack whose one source is an MLX affine or mxfp4 tensor
-// of all its rows in order, from which the GPU builds the native blocks it
-// repacks (moe_expert_load): an affine tensor's codes, scales and biases, an
-// mxfp4 tensor's codes and scales. None for any other repack, whose native
-// rows readRepackRows builds.
+// The planes of a repack whose one source is an MLX affine, mxfp4 or mxfp8
+// tensor of all its rows in order, from which the GPU builds the native
+// blocks it repacks (moe_expert_load): an affine tensor's codes, scales and
+// biases, an mxfp4 or mxfp8 tensor's codes and scales. None for any other
+// repack, whose native rows readRepackRows builds.
 [[nodiscard]] std::optional<std::array<PlaneRows, 3>> storedPlanes(const gguf::Repack &repack);
 
 } // namespace splash::model

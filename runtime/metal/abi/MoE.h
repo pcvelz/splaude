@@ -8,6 +8,7 @@
 #endif
 #include "metal/abi/ExecutionGeometry.h"
 #include "metal/abi/Gguf.h"
+#include "metal/abi/ShortConvolution.h"
 #include "metal/abi/VerifyTree.h"
 
 // The expert slots of the routing kernels (ops::MoE): a row's router scores
@@ -30,6 +31,16 @@ struct MoeRouteParams {
 static_assert(sizeof(MoeRouteParams) == 16,
               "MoE routing parameters are 16 bytes on both sides");
 
+// A biased selection's routing (ops::MoeShape::selectionBias): the scale of
+// its routing weights beside the routing's parameters.
+struct MoeBiasedRouteParams {
+  MoeRouteParams route;
+  float scale;
+};
+
+static_assert(sizeof(MoeBiasedRouteParams) == 20,
+              "biased MoE routing parameters are 20 bytes on both sides");
+
 // Every row carries top_k routed experts followed by the slices of the shared
 // expert, ids `experts` on, whose routing weight is the sigmoid of the
 // block's scalar gate or 1 (ops::MoeShape). Routes are sorted by expert into
@@ -46,6 +57,14 @@ struct MoeTileDescriptor {
 
 static_assert(sizeof(MoeTileDescriptor) == 12,
               "MoE tile descriptors are 12 bytes on both sides");
+
+// The rows of the matmul an expert pass runs for `rows` live rows of a tile
+// of at most tile_rows (kernels/common/moe_expert_slab.h): the fewest of 8,
+// 16, 32 and tile_rows that hold them.
+inline uint32_t moe_matmul_rows(uint32_t rows, uint32_t tile_rows) {
+  const uint32_t matmul = rows <= 8 ? 8u : rows <= 16 ? 16u : rows <= 32 ? 32u : tile_rows;
+  return matmul < tile_rows ? matmul : tile_rows;
+}
 
 // The staged GGUF expert passes (kernels/shared/moe_gguf.metal) run an
 // expert's only tile of at most GGUF_COLUMN_ROWS live rows on the column tile
@@ -87,6 +106,12 @@ struct MoeGroupParams {
 
 static_assert(sizeof(MoeGroupParams) == 32,
               "MoE grouping parameters are 32 bytes on both sides");
+
+// The most rows of a narrow step (a verify block, ops::MoePlan::narrow),
+// whose gate/up pass reads its rows in place (MoeGgufGateUpParams): the rows
+// its matmul is compiled for, of which a GPU's narrow steps take
+// ops::MoeCalibration::narrowRows.
+#define MOE_NARROW_ROWS 16u
 
 // What the grouping writes besides the tiles: their count, which every pass
 // over them reads first, the tiles of experts resident before the step's
@@ -219,7 +244,10 @@ static_assert(sizeof(MoeGatherInt8Params) == 16,
 // The gate and up passes in one (moe_expert_gguf_m<rows>_gate_up[_mixed]):
 // their sizes, expert count, floor and chunk slots, as MoeGgufExpertParams
 // holds them, and each pass's routed and shared formats. Gate reads
-// projection 0 and up projection 1 of the same chunk.
+// projection 0 and up projection 1 of the same chunk. A narrow step's pass
+// (ops::MoePlan::narrow) reads its input_rows rows in place, grouped row g
+// the row of route grouped_routes[g], route / routes_per_row; input_rows is
+// 0 for a pass that reads the grouped rows the gather wrote.
 struct MoeGgufGateUpParams {
   uint32_t input_size;
   uint32_t output_size; // per expert
@@ -231,10 +259,12 @@ struct MoeGgufGateUpParams {
   uint32_t floor_slots;
   uint32_t chunk_slots;
   uint32_t tiles; // MOE_TILES_*
+  uint32_t input_rows;
+  uint32_t routes_per_row;
 };
 
-static_assert(sizeof(MoeGgufGateUpParams) == 40,
-              "MoE GGUF gate/up parameters are 40 bytes on both sides");
+static_assert(sizeof(MoeGgufGateUpParams) == 48,
+              "MoE GGUF gate/up parameters are 48 bytes on both sides");
 
 // One projection (gate, up or down) of the experts a load writes into their
 // slots (moe_expert_load, model/ExpertStore.cpp): rows x columns in `format`,
@@ -288,3 +318,22 @@ struct MoeCombineParams {
 
 static_assert(sizeof(MoeCombineParams) == 12,
               "MoE combine parameters are 12 bytes on both sides");
+
+// A verify step's combine with the short convolution of its rows
+// (moe_combine_convolution, ops::MoeCombineConvolution): the combine's, and
+// the convolution's of static taps (heads 0) along the lanes' trees (tree 1)
+// onto an fp32 residual (residual 1, SHORT_CONVOLUTION_OUTPUT_ROUNDED_SUM),
+// its sequences the step's lanes. A threadgroup runs a lane's rows, at most
+// MOE_COMBINE_CONVOLUTION_ROWS (a verify block's), of
+// MOE_COMBINE_CONVOLUTION_CHANNELS channels, a thread a row's channel: the
+// rows its convolution taps are the lane's own, which it combined, or its
+// state's.
+#define MOE_COMBINE_CONVOLUTION_ROWS 32u
+#define MOE_COMBINE_CONVOLUTION_CHANNELS 32u
+struct MoeCombineConvolutionParams {
+  struct MoeCombineParams combine;
+  struct ShortConvolutionParams convolution;
+};
+
+static_assert(sizeof(MoeCombineConvolutionParams) == 116,
+              "MoE combine convolution parameters are 116 bytes on both sides");

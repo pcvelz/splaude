@@ -25,9 +25,11 @@ MODEL ?=
 # with vision.
 REVISION ?=
 DRAFT_MODEL ?=
+DRAFT_REVISION ?=
 LANGUAGE_ONLY ?=
 MODEL_ARGS = --model "$(MODEL)" $(if $(REVISION),--revision "$(REVISION)") \
 	$(if $(DRAFT_MODEL),--draft-model "$(DRAFT_MODEL)") \
+	$(if $(DRAFT_REVISION),--draft-revision "$(DRAFT_REVISION)") \
 	$(if $(filter 1,$(LANGUAGE_ONLY)),--language-only)
 MODEL_INSTALL = $(PYTHON) install/models.py $(MODEL_ARGS)
 # The installation's selection link, as the installer names it.
@@ -263,6 +265,7 @@ ENGINE_CPP_SOURCES := \
 	runtime/ops/Embedding.cpp \
 	runtime/ops/ExecutionPlans.cpp \
 	runtime/ops/GDN.cpp \
+	runtime/ops/InklingVision.cpp \
 	runtime/ops/Linear.cpp \
 	runtime/ops/LinearGguf.cpp \
 	runtime/ops/KernelSelection.cpp \
@@ -270,6 +273,11 @@ ENGINE_CPP_SOURCES := \
 	runtime/ops/Normalization.cpp \
 	runtime/ops/HyperConnection.cpp \
 	runtime/ops/NgramEmbedding.cpp \
+	runtime/ops/ShortConvolution.cpp \
+	runtime/ops/BlockResidualMix.cpp \
+	runtime/ops/MessageGate.cpp \
+	runtime/ops/LogitFinish.cpp \
+	runtime/ops/RelativeAttention.cpp \
 	runtime/ops/BlockIndexer.cpp \
 	runtime/ops/PagedAttention.cpp \
 	runtime/ops/PageStorage.cpp \
@@ -329,6 +337,12 @@ ENGINE_CPP_SOURCES := \
 	runtime/model/Qwen4Steps.cpp \
 	runtime/model/Qwen4ExpTarget.cpp \
 	runtime/model/Flint.cpp \
+	runtime/model/Inkling2Loop.cpp \
+	runtime/model/Inkling2LoopGguf.cpp \
+	runtime/model/Inkling2LoopSafetensors.cpp \
+	runtime/model/Inkling2LoopSteps.cpp \
+	runtime/model/Inkling2LoopTarget.cpp \
+	runtime/model/InklingVision.cpp \
 	runtime/model/QwenVision.cpp \
 	runtime/model/VisionPreparation.cpp \
 	runtime/model/VisionLoader.cpp \

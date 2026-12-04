@@ -1,6 +1,7 @@
 import io
 import math
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -116,6 +117,11 @@ OPTIONS = {
         },
         ("", " "),
     ),
+    "--weights": values(
+        "--weights",
+        {"original": "original", "auto": "auto"},
+        ("", "q8", "published", "16bit", "bf16"),
+    ),
     "--kv-format": values("--kv-format", {"int8": "int8", "bf16": "bf16"}, ("fp16",)),
     "--state-format": values(
         "--state-format", {"fp32": "fp32", "bf16": "bf16"}, ("fp16", "int8")
@@ -199,6 +205,22 @@ OPTIONS = {
             ["--max-cache-disk-writes=auto"],
         ],
     ),
+    "--cache-history-spacing": (
+        [
+            (["--cache-history-spacing=8K", "--max-cache-disk=0"], 8192),
+            (["--cache-history-spacing=4K"], 4096),
+            (["--cache-history-spacing=16k"], 16384),
+            (["--cache-history-spacing=10000"], 10000),
+        ],
+        [
+            ["--cache-history-spacing=16K", "--max-cache-disk=0"],
+            ["--cache-history-spacing=4095"],
+            ["--cache-history-spacing=2K"],
+            ["--cache-history-spacing=0"],
+            ["--cache-history-spacing=2M"],
+            ["--cache-history-spacing=auto"],
+        ],
+    ),
     "--persistent-cache": (
         [
             (["--persistent-cache"], True),
@@ -255,6 +277,11 @@ OPTIONS = {
         "--request-timeout",
         {"3600": 3600.0, "0.5": 0.5, "90s": 90.0, "30M": 1800.0, "1.5h": 5400.0},
         ("0", "-1", "-1m", "inf", "nan", "10x", "m", "off", "soon"),
+    ),
+    "--shutdown-timeout": values(
+        "--shutdown-timeout",
+        {"off": 0.0, "0": 0.0, "2.5": 2.5, "10s": 10.0, "15": 15.0},
+        ("-1", "16", "1m", "inf", "nan", "soon"),
     ),
     "--queue-size": values(
         "--queue-size", {"64": 64, "1": 1}, ("0", "-1", "1.5", "many")
@@ -319,6 +346,28 @@ class ServeOptionsTests(unittest.TestCase):
             parse(arguments)
         self.assertEqual(raised.exception.code, 2)
         return stderr.getvalue()
+
+    def test_history_spacing_is_the_engines(self):
+        # The server leaves --cache-history-spacing out at its default, so that
+        # default must be the engine's, and its floor the engine's floor
+        # (runtime/engine/Cache.hpp); the app's are held to these.
+        source = (ROOT / "runtime/engine/Cache.hpp").read_text()
+        engine = {
+            name: int(value)
+            for name, value in re.findall(
+                r"(kSparseHistory(?:Floor)?Tokens) = (\d+);", source
+            )
+        }
+        self.assertEqual(
+            (
+                engine["kSparseHistoryTokens"],
+                engine["kSparseHistoryFloorTokens"],
+            ),
+            (
+                serve_options.DEFAULT_CACHE_HISTORY_SPACING,
+                serve_options.MIN_CACHE_HISTORY_SPACING,
+            ),
+        )
 
     def test_both_parsers_accept_and_reject_the_same_values(self):
         self.assertEqual(
