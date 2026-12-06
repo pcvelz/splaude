@@ -349,6 +349,18 @@ void testRefusals() {
   require(parse(model, {"auto", "auto", "5368709120", "--max-cache-disk-writes", "0"})
                   .maxCacheDiskWritesBytes == 0,
           "--max-cache-disk-writes 0 set a write budget");
+  require(!parse(model, {"auto", "auto"}).keepReplies && parse(model, {"auto", "auto"}).holdRepliesSeconds == 0.0,
+          "the reply keep and hold are not off by default");
+  require(parse(model, {"auto", "auto", "--keep-replies", "on"}).keepReplies &&
+              !parse(model, {"auto", "auto", "--keep-replies", "off"}).keepReplies,
+          "--keep-replies did not read on and off");
+  require(parse(model, {"auto", "auto", "--hold-replies", "600"}).holdRepliesSeconds == 600.0 &&
+              parse(model, {"auto", "auto", "--hold-replies", "off"}).holdRepliesSeconds == 0.0 &&
+              parse(model, {"auto", "auto", "--hold-replies", "0"}).holdRepliesSeconds == 0.0,
+          "--hold-replies did not read seconds, off and 0");
+  refuses({"auto", "auto", "--keep-replies", "yes"}, "--keep-replies requires on or off");
+  for (const char *hold : {"-1", "nan", "inf", "90000", "10m", ""})
+    refuses({"auto", "auto", "--hold-replies", hold}, "--hold-replies requires off or a number of seconds up to 86400");
   for (const char *spacing : {"4095", "0", "16K", "-1", ""})
     refuses({"auto", "auto", "--cache-history-spacing", spacing},
             "--cache-history-spacing requires a token count of at least 4096");

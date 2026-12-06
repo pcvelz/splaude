@@ -875,6 +875,8 @@ public:
   [[nodiscard]] StateCheckpoint checkpointState(uint64_t kvBlock) const noexcept;
   // The state at this block has a RAM copy.
   [[nodiscard]] bool stateResident(uint64_t kvBlock) const noexcept;
+  // The state at this block has a disk copy, written or being written.
+  [[nodiscard]] bool stateOnDisk(uint64_t kvBlock) const noexcept { return states_.onDisk(kvBlock); }
   // False only while this exact disposable publication is pinned.
   bool retireCheckpointState(StateCheckpoint checkpoint) noexcept;
   // Notes the request's published blocks from its `first` on as its reply's (KvCache::noteReply).
@@ -892,6 +894,13 @@ public:
   // A reply's state, opportunistic or kept (StateCache::markReply).
   void markReply(StateCheckpoint checkpoint) noexcept { states_.markReply(checkpoint); }
   void keepReply(StateCheckpoint checkpoint) noexcept { states_.keepReply(checkpoint); }
+  // A hold on the state at this block until the deadline (StateCache::hold).
+  bool holdState(uint64_t kvBlock, uint64_t nowMilliseconds, uint64_t untilMilliseconds) noexcept {
+    return states_.hold(kvBlock, nowMilliseconds, untilMilliseconds);
+  }
+  void expireHolds(uint64_t nowMilliseconds) noexcept { states_.expireHolds(nowMilliseconds); }
+  void setHoldCapPercent(uint64_t percent) noexcept { states_.setHoldCapPercent(percent); }
+  [[nodiscard]] bool stateHeld(uint64_t kvBlock) const noexcept { return states_.held(kvBlock); }
   // This exact disposable publication is pinned: retireCheckpointState
   // refuses it.
   [[nodiscard]] bool checkpointPinned(StateCheckpoint checkpoint) const noexcept {

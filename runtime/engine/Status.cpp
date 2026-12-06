@@ -491,7 +491,12 @@ void writeState(json::Writer &w, const CacheSnapshot &resources, const model::Mo
         .field("disk_bytes", state.diskBytes)
         .field("offloads", state.offloads)
         .field("offload_failures", state.offloadFailures)
-        .field("invalidations", state.invalidations);
+        .field("invalidations", state.invalidations)
+        .field("held", state.held)
+        .field("held_bytes", state.heldBytes)
+        .field("hold_resumed", state.holdResumed)
+        .field("hold_expired", state.holdExpired)
+        .field("hold_overridden", state.holdOverridden);
   });
 }
 

@@ -103,6 +103,14 @@ PROMETHEUS_SERIES = {
     "splash_state_active_lanes": ("state", "active_lanes"),
     "splash_state_publications_total": ("state", "publications"),
     "splash_state_evictions_total": ("state", "evictions"),
+    # --hold-replies: states held from a reclaim's first pass, their RAM
+    # bytes, and how holds ended (a request resumed from the state, the
+    # deadline or the byte cap, a reclaim with nothing else to take).
+    "splash_state_held": ("state", "held"),
+    "splash_state_held_bytes": ("state", "held_bytes"),
+    "splash_state_hold_resumed_total": ("state", "hold_resumed"),
+    "splash_state_hold_expired_total": ("state", "hold_expired"),
+    "splash_state_hold_overridden_total": ("state", "hold_overridden"),
     "splash_disk_capacity_bytes": ("disk", "capacity_bytes"),
     "splash_disk_limit_bytes": ("disk", "limit_bytes"),
     "splash_disk_used_bytes": ("disk", "used_bytes"),

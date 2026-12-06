@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -150,6 +151,7 @@ void printUsage(std::string_view executable) {
       " [--kv-format int8|bf16] [--state-format fp32|bf16] [--cached-states int8|exact] [--decode-share SHARE]"
       " [--max-image-patches PATCHES] [--persistent-cache on|off] [--cache-dir DIRECTORY]"
       " [--max-cache-disk-writes BYTES] [--cache-history-spacing TOKENS]"
+      " [--keep-replies on|off] [--hold-replies SECONDS|off]"
       " [--idle-release SECONDS|off] [--idle-sleep prevent|allow] [--ane on|off]"
       " [--activations auto|bf16] [--weights original|auto] [--relaunch-context TOKENS]"
       " [--ple-memory BYTES|auto|off]"
@@ -246,6 +248,9 @@ bootstrapConfig(const engine::NativeArguments &arguments) {
   config.resources.weights = arguments.weights;
   config.nativeLoop.engine.maxContext = arguments.maxContext;
   config.nativeLoop.engine.decodeShare = arguments.decodeShare;
+  config.nativeLoop.engine.holdRepliesMilliseconds =
+      static_cast<uint64_t>(std::llround(arguments.holdRepliesSeconds * 1000.0));
+  config.nativeLoop.engine.keepReplies = arguments.keepReplies || config.nativeLoop.engine.holdRepliesMilliseconds;
   return config;
 }
 
@@ -321,6 +326,11 @@ int serveNative(int argc, char **argv) {
   try {
     const engine::NativeArguments arguments = engine::parseNativeArguments(argc, argv);
     pressureMonitor.emplace(transport.controlNotifier());
+    if (arguments.holdRepliesSeconds > 0.0)
+      logLine("SSD cache replies: kept, and held ", arguments.holdRepliesSeconds,
+              " s out of a reclaim's first pass (--hold-replies); a reclaim writes them rather than drops them.");
+    else if (arguments.keepReplies)
+      logLine("SSD cache replies: kept (--keep-replies); a reclaim writes a reply's state rather than drops it.");
     engine::StartupRetryWindow recovery(supervision::kStartRetryWindow);
     bool reportedRecoveryWait = false;
     while (!runtime) {

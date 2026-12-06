@@ -213,6 +213,9 @@ bool Engine::flushRestorePoints() {
 }
 
 bool Engine::tick(double now) {
+  tickMilliseconds_ = now;
+  if (config_.holdRepliesMilliseconds)
+    cache_.expireHolds(static_cast<uint64_t>(std::max(now, 0.0)));
   // The time since the last tick goes to what held each request then;
   // however the tick ends, what holds each from now on is as it leaves the
   // engine.
@@ -2258,6 +2261,11 @@ void Engine::finish(Request &active, EngineFinishReason reason,
   if (reason != EngineFinishReason::Cancelled)
     ++counters_.completed;
   const StateCheckpoint reply = active.rendersReplies ? active.latestCheckpoint : StateCheckpoint{};
+  // What --keep-replies and --hold-replies keep, taken before the request's
+  // end releases its replay point: the reply's newest state, and the state
+  // the prompt resumed from, before its generation prompt.
+  const StateCheckpoint newestReply = active.latestCheckpoint;
+  const uint64_t replayBlock = active.replayPoint.kvBlock();
   release(active);
   // Where its prompt rendered a reply back, its reply's last state becomes
   // ordinary, stamped after the replay point, and is written behind as it,
@@ -2276,6 +2284,25 @@ void Engine::finish(Request &active, EngineFinishReason reason,
       cache_.stateDepth(reply.kvBlock) >= active.promptTokens + KvCache::pageTokens &&
       cache_.reuseStoredState(reply.kvBlock))
     writeBehind_.published(reply.kvBlock, cache_.stateDepth(reply.kvBlock), *active.lastTokenMilliseconds);
+  keepAndHoldReplies(newestReply, replayBlock);
+}
+
+// A reply state a reclaim would drop is kept (--keep-replies), so that it is
+// written instead, and held (--hold-replies) with the state before the
+// generation prompt, so that a reclaim takes any unheld state first: the
+// conversation's next turn, a tool call's result, resumes from them.
+void Engine::keepAndHoldReplies(StateCheckpoint newestReply, uint64_t replayBlock) {
+  if (!config_.keepReplies && !config_.holdRepliesMilliseconds)
+    return;
+  // Only an opportunistic reply state changes; others are as they were.
+  cache_.keepReply(newestReply);
+  if (!config_.holdRepliesMilliseconds)
+    return;
+  const uint64_t now = static_cast<uint64_t>(std::max(tickMilliseconds_, 0.0));
+  const uint64_t until = now + config_.holdRepliesMilliseconds;
+  for (const uint64_t block : {newestReply.kvBlock, replayBlock})
+    if (block)
+      static_cast<void>(cache_.holdState(block, now, until));
 }
 
 void Engine::finishFailure(Request &active, LaneEnd end) {

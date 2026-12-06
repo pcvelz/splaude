@@ -157,6 +157,16 @@ NativeArguments parseNativeArguments(int argc, const char *const *argv) {
     } else if (option == "--max-cache-disk-writes") {
       if (value != "0" && !parsePositive(value, result.maxCacheDiskWritesBytes))
         throw UsageError("--max-cache-disk-writes requires a nonnegative integer byte count");
+    } else if (option == "--keep-replies") {
+      if (value != "on" && value != "off")
+        throw UsageError("--keep-replies requires on or off");
+      result.keepReplies = value == "on";
+    } else if (option == "--hold-replies") {
+      result.holdRepliesSeconds = 0.0;
+      if (value != "off" && value != "0" &&
+          (!parseFinite(value, result.holdRepliesSeconds) || result.holdRepliesSeconds <= 0.0 ||
+           result.holdRepliesSeconds > 86400.0))
+        throw UsageError("--hold-replies requires off or a number of seconds up to 86400");
     } else if (option == "--cache-history-spacing") {
       if (!parsePositive(value, result.cacheHistorySpacingTokens) ||
           result.cacheHistorySpacingTokens < Cache::kSparseHistoryFloorTokens)

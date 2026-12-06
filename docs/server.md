@@ -233,6 +233,8 @@ paths for `--model-dir`, `--draft-model` and `--mmproj`.
 | `--idle-release` | `10m` | Time without a request before the engine unwires its memory and frees the weights and the prefix cache's memory, writing the cache to the SSD cache first; the next request restores the weights and reads back what it reuses. Without the SSD cache, or where it takes no more writes, the cache is dropped and the next turn prefills it again. `off` keeps all of it, though `POST /v1/memory/release` still frees the weights and the cache. See [weight loading](internals.md#weight-loading). |
 | `--max-cache-disk` | `auto` | SSD quota for cached KV pages and states: `auto` follows the volume, a quarter of its free space beyond a floor of 10 GiB (5% of a volume under 200 GiB), at most 32 GiB; a size such as `16G` is held as given while the volume keeps that floor; `0` turns the cache off. Kept for the session, or across restarts with `--persistent-cache`. See [SSD cache](#ssd-cache). |
 | `--max-cache-disk-writes` | `0` (no limit) | The most the SSD cache writes a day, e.g. `200G`. See [SSD cache](#ssd-cache). |
+| `--keep-replies` | Off | Keep a reply's last state when its request ends, so that a reclaim under memory pressure writes it to the SSD cache instead of dropping it and the next turn restores it rather than reading its context again. See [reply states](#reply-states-keep-and-hold). |
+| `--hold-replies` | `off` | Also hold that state, and the one before the reply's generation prompt, for this long, e.g. `600s`: a reclaim takes every unheld state first and the held ones only after, the oldest deadline first, writing them, so a hold never blocks a request. Implies `--keep-replies`. See [reply states](#reply-states-keep-and-hold). |
 | `--cache-history-spacing` | `8K` | How far apart, in tokens, the SSD cache writes the points of a conversation's earlier turns once it goes on, from `4K`. A turn regenerated or edited there recomputes from the nearest one: a smaller spacing recomputes less and writes more to the SSD. Needs the SSD cache. |
 | `--persistent-cache` | Off | Keep the SSD cache across restarts. See [persistent cache](#persistent-cache). |
 | `--cache-dir` | `~/Library/Caches/Splash/prefix-cache` | Where `--persistent-cache` keeps its files; needs `--persistent-cache`. |
@@ -1051,6 +1053,36 @@ Restarts recompute everything unless `--persistent-cache` is on (see
 [persistent cache](#persistent-cache)); otherwise the cache keeps evicted KV
 pages and states for the session only, in temporary files whose space returns
 when the engine exits.
+
+### Reply states: keep and hold
+
+A coding agent's turn often ends on a tool call and comes back minutes later
+with the tool's result appended. The reply state that turn left is what the
+next one resumes from; under memory pressure a reclaim frees it first, with no
+write (it is opportunistic), and the next turn reads its whole context again.
+Two options, both off by default (without them nothing changes), keep that
+state:
+
+- `--keep-replies`: when a request ends, its reply's newest state is kept, so a
+  reclaim writes it to the SSD cache like any state and the next turn restores
+  it from the disk. It writes a state per turn that memory pressure reaches.
+- `--hold-replies DURATION` (e.g. `600s`; `0` or `off` for none; implies
+  `--keep-replies`): the end also holds that state and the state before the
+  request's generation prompt for the duration. A reclaim's first pass skips a
+  held state while an unheld one is left; only when nothing else can satisfy
+  the claim does it take held states, oldest deadline first, writing them, so a
+  hold never blocks a claim or runs memory out. A hold ends at its deadline,
+  when a later request resumes from the state (that request's own end holds its
+  new states), when a claim takes it, and when the state leaves. Held bytes are
+  capped at a quarter of the states in memory; past it the oldest deadline's
+  hold ends first.
+
+The start logs `SSD cache replies: ...` when either is on. `/status` reports
+`state.held`, `state.held_bytes`, `state.hold_resumed`, `state.hold_expired`
+and `state.hold_overridden`, and `/metrics` `splash_state_held`,
+`splash_state_held_bytes`, `splash_state_hold_resumed_total`,
+`splash_state_hold_expired_total` (deadline or byte cap) and
+`splash_state_hold_overridden_total` (taken by a claim with nothing else left).
 
 ### Persistent cache
 

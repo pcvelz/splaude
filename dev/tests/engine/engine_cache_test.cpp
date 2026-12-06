@@ -1745,6 +1745,205 @@ void testOpportunisticReplyGoesWithoutAWrite() {
   }
 }
 
+// The state hold (--keep-replies, --hold-replies): conversation A's reply
+// state is blocks[0], and B's prefills publish checkpoints behind it, which a
+// claim frees one at a time through the ledger, as a prefill under memory
+// pressure does. Times are milliseconds of an injected clock.
+constexpr uint64_t holdNow = 1000;
+constexpr uint64_t holdWindow = 600 * 1000;
+
+struct HoldScene {
+  // Unfinished, so that none of its KV is a victim and a claim takes states.
+  CacheFixture fixture{nullptr, true};
+  std::shared_ptr<TransferControl> control = std::make_shared<TransferControl>();
+  engine::MemoryLedger ledger;
+
+  // The cap defaults to its real quarter only where a test asks (TEST 6): a
+  // few states of 100 bytes would hold one at most.
+  explicit HoldScene(uint64_t capPercent = 100) {
+    fixture.cache.setHoldCapPercent(capPercent);
+    control->ready = true;
+    ledger.addSource(fixture.cache);
+    ledger.setBufferBytes([this](uint32_t states, bool, bool) { return control->poolBytes(states); });
+  }
+  // A checkpoint of conversation `block`, published at the next recency.
+  void checkpoint(uint32_t block) {
+    fixture.cache.publishCompositeState(fixture.blocks[block], std::make_shared<TieredState>(control), true);
+  }
+  void reply(uint32_t block) {
+    checkpoint(block);
+    fixture.cache.markReply(fixture.cache.checkpointState(fixture.blocks[block]));
+  }
+  void keep(uint32_t block) { fixture.cache.keepReply(fixture.cache.checkpointState(fixture.blocks[block])); }
+  // One memory claim of one state's buffers; true when it was met.
+  bool reclaim() {
+    // The buffers an earlier claim freed went back to the host.
+    control->pooled = 0;
+    const engine::ClaimId claim = ledger.open({.cls = ClaimClass::Growth, .timing = NeedTiming::Immediate});
+    const FreeResult freed = ledger.free(claim, {.bytes = 100}, 0, MemoryPressure::Normal);
+    ledger.close(claim);
+    // Lets the write a reclaim started land.
+    (void)fixture.cache.pollTransfers();
+    return freed.outcome == FreeOutcome::Met;
+  }
+  [[nodiscard]] bool resident(uint32_t block) const { return fixture.cache.stateResident(fixture.blocks[block]); }
+  [[nodiscard]] bool onDisk(uint32_t block) const { return fixture.cache.stateOnDisk(fixture.blocks[block]); }
+  [[nodiscard]] bool held(uint32_t block) const { return fixture.cache.stateHeld(fixture.blocks[block]); }
+  bool hold(uint32_t block, uint64_t window = holdWindow) {
+    return fixture.cache.holdState(fixture.blocks[block], holdNow, holdNow + window);
+  }
+};
+
+// TEST 1, today's behaviour: A's turn ends, B's prefills force reclaims, A
+// resumes. Opportunistic, A's reply state is dropped with no write and A
+// reads its KV again (nothing to restore from); kept (--keep-replies) it is
+// written and A restores it from the disk tier; held (--hold-replies) it is
+// still in RAM, and the B states went first.
+void testReplyStateUnderPressureDropsKeptWritesHeldStays() {
+  for (const char *mode : {"opportunistic", "kept", "held"}) {
+    HoldScene scene;
+    const bool kept = std::string(mode) != "opportunistic", held = std::string(mode) == "held";
+    scene.reply(0);
+    if (kept)
+      scene.keep(0);
+    if (held)
+      require(scene.hold(0), "the reply state took no hold");
+    scene.checkpoint(1);
+    scene.checkpoint(2);
+    scene.checkpoint(3);
+    const uint64_t offloads = scene.fixture.cache.snapshot().stateCache.offloads;
+    // B's prefills: two claims.
+    for (int claim = 0; claim < 2; ++claim)
+      require(scene.reclaim(), "a claim was not met");
+    if (held) {
+      require(scene.resident(0) && !scene.resident(1) && !scene.resident(2),
+              "a held reply state did not outlast the unheld checkpoints");
+      const auto resumed = scene.fixture.lookup(33);
+      require(resumed.state.has_value() && resumed.state->state()->residentBytes() == 100,
+              "A did not resume from the held state in RAM");
+      continue;
+    }
+    require(!scene.resident(0), "the reply state was not freed by B's claims");
+    const auto resumed = scene.fixture.lookup(33);
+    if (kept) {
+      require(scene.onDisk(0) && scene.fixture.cache.snapshot().stateCache.offloads > offloads,
+              "a kept reply state was not written");
+      require(resumed.state.has_value() && resumed.state->state()->residentBytes() == 0,
+              "A did not restore the kept reply state from the disk tier");
+    } else {
+      require(!scene.onDisk(0), "an opportunistic reply state was written");
+      require(!resumed.state.has_value(), "A restored a dropped reply state: it must read its KV again");
+    }
+  }
+}
+
+// TEST 2: the first pass skips held entries while an unheld one exists.
+void testHoldFirstPassSkipsHeldEntries() {
+  HoldScene scene;
+  scene.reply(0);
+  scene.keep(0);
+  require(scene.hold(0), "no hold");
+  // B's newest checkpoint is the resume point, which no claim takes.
+  scene.checkpoint(1);
+  scene.checkpoint(2);
+  scene.checkpoint(3);
+  require(scene.reclaim() && scene.resident(0) && !scene.resident(1) && scene.resident(2),
+          "the first claim did not take the oldest unheld state");
+  require(scene.reclaim() && scene.resident(0) && !scene.resident(2) && scene.resident(3),
+          "the second claim did not take the other unheld state before the held one");
+  const auto stats = scene.fixture.cache.snapshot().stateCache;
+  require(stats.held == 1 && stats.heldBytes == 100 && stats.holdOverridden == 0, "the hold was counted wrongly");
+}
+
+// TEST 3: only held states left, the claim takes them, the oldest deadline
+// first, and writes them (Kept): a hold never blocks a claim.
+void testHoldFallbackTakesOldestDeadlineAndWrites() {
+  HoldScene scene;
+  scene.reply(0);
+  scene.keep(0);
+  scene.reply(3);
+  scene.keep(3);
+  // A's deadline is the later one, though its state is the older.
+  require(scene.hold(0) && scene.hold(3, holdWindow / 2), "no hold");
+  require(scene.reclaim() && !scene.resident(3) && scene.resident(0),
+          "the held state with the earlier deadline did not go first");
+  require(scene.onDisk(3), "the held state it took was dropped, not written");
+  require(scene.reclaim() && !scene.resident(0) && scene.onDisk(0), "the last held state was not taken and written");
+  const auto stats = scene.fixture.cache.snapshot().stateCache;
+  require(stats.holdOverridden == 2 && stats.held == 0 && stats.heldBytes == 0,
+          "the fallback pass was not counted as overridden holds");
+}
+
+// TEST 4: a hold ends at its deadline, with the clock given by the caller.
+void testHoldEndsAtItsDeadline() {
+  HoldScene scene;
+  scene.reply(0);
+  scene.keep(0);
+  require(scene.hold(0), "no hold");
+  scene.checkpoint(1);
+  scene.checkpoint(2);
+  scene.checkpoint(3);
+  const uint64_t deadline = holdNow + holdWindow;
+  scene.fixture.cache.expireHolds(deadline - 1);
+  require(scene.held(0) && scene.fixture.cache.snapshot().stateCache.holdExpired == 0, "the hold ended early");
+  require(scene.reclaim() && scene.resident(0) && !scene.resident(1), "a held state went before its deadline");
+  scene.fixture.cache.expireHolds(deadline);
+  const auto stats = scene.fixture.cache.snapshot().stateCache;
+  require(!scene.held(0) && stats.holdExpired == 1 && stats.held == 0 && stats.heldBytes == 0,
+          "the hold did not end at its deadline");
+  require(scene.reclaim() && !scene.resident(0) && scene.resident(2),
+          "an expired hold kept its state ahead of the older order");
+  require(scene.onDisk(0), "the expired kept state was dropped, not written");
+}
+
+// TEST 5: a use releases the hold; the resuming request's own end takes a new one.
+void testUseReleasesTheHoldAndTheEndTakesANewOne() {
+  HoldScene scene;
+  scene.reply(0);
+  scene.keep(0);
+  require(scene.hold(0), "no hold");
+  {
+    const auto resumed = scene.fixture.lookup(33);
+    require(resumed.state.has_value(), "A did not resume from the held state");
+    require(!scene.held(0), "a use did not release the hold");
+  }
+  auto stats = scene.fixture.cache.snapshot().stateCache;
+  require(stats.holdResumed == 1 && stats.held == 0 && stats.heldBytes == 0, "the resume was not counted");
+  // The resuming request ends on a state of its own.
+  scene.checkpoint(1);
+  require(scene.hold(1), "the resuming request's state took no hold");
+  scene.checkpoint(2);
+  scene.checkpoint(3);
+  // A, released by its use, is the oldest unheld state and goes first; the
+  // new hold keeps 1 ahead of the unheld 2.
+  require(scene.reclaim() && !scene.resident(0) && scene.resident(1),
+          "the released state did not go first, or the new hold did not keep the resuming request's state");
+  require(scene.reclaim() && scene.resident(1) && !scene.resident(2),
+          "the new hold did not keep the resuming request's state ahead of an unheld one");
+  stats = scene.fixture.cache.snapshot().stateCache;
+  require(stats.held == 1 && stats.holdResumed == 1, "the new hold was counted wrongly");
+}
+
+// TEST 6: held bytes are capped at a quarter of the RAM states' bytes; past
+// it the oldest deadline's hold ends first.
+void testHoldByteCapReleasesTheOldestHoldFirst() {
+  HoldScene scene(engine::StateCache::defaultHoldCapPercent);
+  for (uint32_t block = 0; block < 4; ++block) {
+    scene.reply(block);
+    scene.keep(block);
+  }
+  // Four states of 100 bytes: a quarter is one state. The cap ends the
+  // oldest deadline's hold, not the oldest taken: a hold with an earlier
+  // deadline than the held one is the one to end.
+  require(scene.hold(2, holdWindow / 2), "no hold");
+  require(!scene.hold(1, holdWindow / 4), "a hold past the cap with the oldest deadline stood");
+  require(scene.held(2) && !scene.held(1), "the held state's hold ended for a newer one with an older deadline");
+  require(scene.hold(0, holdWindow), "no hold");
+  require(scene.held(0) && !scene.held(2), "the newest hold did not displace the older deadline's");
+  const auto stats = scene.fixture.cache.snapshot().stateCache;
+  require(stats.held == 1 && stats.heldBytes == 100, "the cap did not hold held bytes to a quarter");
+}
+
 // A republication over a disk-only copy gives the state a RAM copy and keeps
 // the disk copy: its next eviction from RAM costs no write.
 void testRepublicationKeepsTheDiskCopy() {
@@ -10001,6 +10200,12 @@ int main() {
     testPromotionIdentityAndDenial();
     testPromotionNeverDropsAUniqueState();
     testOpportunisticReplyGoesWithoutAWrite();
+    testReplyStateUnderPressureDropsKeptWritesHeldStays();
+    testHoldFirstPassSkipsHeldEntries();
+    testHoldFallbackTakesOldestDeadlineAndWrites();
+    testHoldEndsAtItsDeadline();
+    testUseReleasesTheHoldAndTheEndTakesANewOne();
+    testHoldByteCapReleasesTheOldestHoldFirst();
     testRepublicationKeepsTheDiskCopy();
     testLostStatesAreCounted();
     testDiskReplacementSpansStatesAndKv();

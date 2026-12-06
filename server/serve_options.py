@@ -318,6 +318,27 @@ def idle_release_text(seconds):
     return "off" if math.isinf(seconds) else str(seconds)
 
 
+MAX_HOLD_REPLIES = 24 * 3600.0
+
+
+def parse_hold_replies(value):
+    """--hold-replies in seconds: 0 (or off) for no hold, else a positive
+    duration of at most a day."""
+    if value.strip().lower() in ("0", "off"):
+        return 0.0
+    seconds = _duration_seconds(value)
+    if seconds is None or seconds > MAX_HOLD_REPLIES:
+        raise argparse.ArgumentTypeError(
+            "must be off, 0 or a duration of at most 24h such as 600s or 10m"
+        )
+    return seconds
+
+
+def hold_replies_text(seconds):
+    """--hold-replies as the engine's command line spells it."""
+    return f"{seconds:g}"
+
+
 def parse_queue_size(value):
     try:
         size = int(value)
@@ -809,6 +830,34 @@ SERVE_OPTIONS = (
             "limit)",
         ),
         engine=EngineArgument("--max-cache-disk-writes"),
+    ),
+    ServeOption(
+        "--keep-replies",
+        "cache",
+        dict(
+            action="store_true",
+            default=False,
+            help="keep a reply's last state when its request ends, so that "
+            "a reclaim under memory pressure writes it to the SSD cache "
+            "instead of dropping it, and the next turn restores it rather "
+            "than reading the context again (default: off)",
+        ),
+        engine=EngineArgument("--keep-replies", text=_spelled("on")),
+    ),
+    ServeOption(
+        "--hold-replies",
+        "cache",
+        dict(
+            type=parse_hold_replies,
+            default=0.0,
+            metavar="DURATION",
+            help="also hold that state, and the one before the reply's "
+            "generation prompt, for this long, e.g. 600s: a reclaim takes "
+            "every unheld state first and then the held, oldest deadline "
+            "first, so a hold never blocks a request; implies --keep-replies "
+            "(default: off)",
+        ),
+        engine=EngineArgument("--hold-replies", text=hold_replies_text),
     ),
     ServeOption(
         "--cache-history-spacing",

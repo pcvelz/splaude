@@ -63,6 +63,8 @@ public:
   ~StateUse() noexcept;
 
   void reset() noexcept;
+  // The block this use holds; zero for none.
+  [[nodiscard]] uint64_t kvBlock() const noexcept { return kvBlock_; }
 
 private:
   friend class StateCache;
@@ -98,6 +100,15 @@ struct StateCacheSnapshot {
   uint64_t checkpointEvictions = 0;
   // What the offloads stored, as their states count it.
   uint64_t offloadBytes = 0;
+  // States a hold keeps from a reclaim's first pass (StateCache::hold), their
+  // RAM bytes, and how holds ended: a request resumed from the state, the
+  // deadline passed (or the byte cap released it), or a reclaim had nothing
+  // else to take.
+  uint32_t held = 0;
+  uint64_t heldBytes = 0;
+  uint64_t holdResumed = 0;
+  uint64_t holdExpired = 0;
+  uint64_t holdOverridden = 0;
 };
 
 struct StateEviction final {
@@ -190,6 +201,24 @@ public:
   // either.
   void markReply(StateCheckpoint checkpoint) noexcept;
   void keepReply(StateCheckpoint checkpoint) noexcept;
+  // Holds the RAM copy at this block until `untilMilliseconds`, for a
+  // conversation expected back (--hold-replies). A reclaim's first pass
+  // skips a held state while an unheld one is left, and takes held states
+  // only after those, the oldest deadline first, writing them as any
+  // writable state: a hold never blocks a claim. It ends at its deadline
+  // (expireHolds), by a use of the state (a request resuming from it), when
+  // a reclaim takes it, and when the state leaves; where held bytes pass
+  // 25 percent (defaultHoldCapPercent) of the RAM copies' bytes, the oldest deadline's hold ends
+  // first. A state in use waits in the order of its use and takes its hold
+  // on once the use ends. False without a RAM copy or with a deadline that
+  // has passed.
+  bool hold(uint64_t kvBlock, uint64_t nowMilliseconds, uint64_t untilMilliseconds) noexcept;
+  // Ends every hold whose deadline is at or before now.
+  void expireHolds(uint64_t nowMilliseconds) noexcept;
+  [[nodiscard]] bool held(uint64_t kvBlock) const noexcept;
+  static constexpr uint64_t defaultHoldCapPercent = 25;
+  // For tests; the cap is not an option.
+  void setHoldCapPercent(uint64_t percent) noexcept { holdCapPercent_ = percent; }
   // The matching checkpoint is pinned: retireCheckpointState refuses it.
   [[nodiscard]] bool checkpointPinned(StateCheckpoint checkpoint) const noexcept;
   // An unfinished request's conversation resumes from the state at this
@@ -364,6 +393,9 @@ private:
     uint64_t copyUsed = 0;
     bool checkpoint = false;
     Reply reply = Reply::None;
+    // A hold (hold): its deadline and the RAM bytes it counts, zero without.
+    uint64_t holdUntil = 0;
+    uint64_t heldBytes = 0;
     bool invalid = false;
     uint64_t publication = 0;
     RecencyOrder::Node ramNode;
@@ -371,7 +403,14 @@ private:
     // A writable RAM copy a reclaim may take without a disk copy waits in
     // the order of its class's writes too.
     RecencyOrder::Node writeNode;
+    // Held RAM copies wait in the order of their deadlines, apart from their
+    // classes, and those a reclaim writes in an order of writes of their own.
+    RecencyOrder::Node heldNode;
+    RecencyOrder::Node heldWriteNode;
   };
+  // A held state's key sits above every recency, so a walk that has passed
+  // the unheld states of a class comes to the held.
+  static constexpr uint64_t heldKeyBase = uint64_t{1} << 62;
   struct PendingOffload {
     uint64_t kvBlock;
     // A RAM copy the write reads in place (persist), held until the write
@@ -431,6 +470,9 @@ private:
   [[nodiscard]] KvCache::StateMarks marks(uint64_t kvBlock, const Entry &entry) const noexcept;
   // Names the resume point to the KV cache once it moved.
   void markResumePoint() noexcept;
+  // Ends the entry's hold, if any; the caller reindexes.
+  void clearHold(Entry &entry) noexcept;
+  void enforceHoldCap() noexcept;
   void discardRam(uint64_t kvBlock, Entry &entry) noexcept;
   void discardDisk(uint64_t kvBlock, Entry &entry) noexcept;
   // An ordinary publication or reuse: the block has held a reusable state,
@@ -457,6 +499,15 @@ private:
   RecencyOrder ordinaryWrites_;
   RecencyOrder checkpointWrites_;
   RecencyOrder inUseWrites_;
+  // The held RAM copies by deadline, and of them those a reclaim writes.
+  RecencyOrder held_;
+  RecencyOrder heldWrites_;
+  uint64_t holdCapPercent_ = defaultHoldCapPercent;
+  uint32_t heldEntries_ = 0;
+  uint64_t heldBytes_ = 0;
+  uint64_t holdResumed_ = 0;
+  uint64_t holdExpired_ = 0;
+  uint64_t holdOverridden_ = 0;
   // The resume point the KV cache was last told of.
   uint64_t resumeMarked_ = 0;
   RecencyOrder duplicates_;

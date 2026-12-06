@@ -2713,6 +2713,23 @@ write, which stays at the head for copies ahead of need to make.
 Reclaim writes every state it evicts to the SSD cache, checkpoints and points
 a conversation went on from too, but a reply's opportunistic state, which it
 drops, and the SSD cache keeps them by its own LRU.
+With `--keep-replies` a request's end keeps its reply's newest state
+(`Cache::keepReply`), which a reclaim then writes as any; with
+`--hold-replies` it also holds it, and the state before the request's
+generation prompt, until a deadline (`StateCache::hold`). A held state leaves
+the cache's checkpoint and ordinary orders for one of its own, by deadline;
+`ordinaryCandidate` offers it after every unheld ordinary state, so each walk
+phase that goes over ordinary states reaches the held only once it has passed
+the unheld, and a claim the unheld cannot satisfy takes held states, oldest
+deadline first, writing them as Kept (`holdOverridden`). A hold never blocks a
+claim. It ends at its deadline (the engine's tick calls `expireHolds`), when a
+request acquires or uses the state (`holdResumed`; the resuming request's own
+end holds its new states), when a reclaim takes it, when the state leaves, and
+past a quarter of the RAM states' bytes the oldest deadline's first. The
+checkpoint phase, which a held checkpoint no longer takes part in, therefore
+reaches held states in the ordinary phases, after the unheld checkpoints and
+ordinary states of the same walk. A state in use waits in the order of its use
+and takes its hold on again once the use ends.
 A state's write copies it into the one staging buffer, so while no other write
 holds that buffer its RAM frees at once, and with it the blocks of its chain
 that already have a copy; a claim that cannot wait takes it too. What frees

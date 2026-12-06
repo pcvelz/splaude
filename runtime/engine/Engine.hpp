@@ -74,6 +74,14 @@ struct EngineConfig final {
   // Which requests keep their KV on the SSD cache (KvMode), from the memory
   // plan; none unless the target can spill.
   EngineSpillConfig spill;
+  // --keep-replies: a request's end keeps the reply's newest state, which a
+  // reclaim then writes to the SSD tier rather than drops
+  // (Cache::keepReply).
+  bool keepReplies = false;
+  // --hold-replies: how long a request's end holds that state and the state
+  // its prompt resumed from, in milliseconds, out of a reclaim's first pass
+  // (StateCache::hold); zero for none. Either way the states are kept.
+  uint64_t holdRepliesMilliseconds = 0;
   // The weights the engine releases while idle and restores before it runs
   // the next request (WeightResidency): the native loop's; empty where
   // nothing is released.
@@ -1341,6 +1349,7 @@ private:
                                           std::string_view detail = {}) const;
   void finish(Request &request, EngineFinishReason reason,
               std::span<const float> optionLogits);
+  void keepAndHoldReplies(StateCheckpoint newestReply, uint64_t replayBlock);
   void finishFailure(Request &request, LaneEnd end);
   // Gives back what a lane holds: the command between its passes that
   // holds it, given up, its planned state boundaries, its
@@ -1362,6 +1371,9 @@ private:
   [[nodiscard]] bool advanceWeights(double nowMilliseconds);
 
   EngineConfig config_;
+  // The time of the tick in progress or the last one, which a request's end
+  // stamps its holds from.
+  double tickMilliseconds_ = 0.0;
   std::optional<WeightResidency> weights_;
   Cache &cache_;
   WriteBehind writeBehind_;

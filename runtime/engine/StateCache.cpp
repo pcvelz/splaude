@@ -90,6 +90,11 @@ std::optional<CompositeStateLease> StateCache::acquireBlock(uint64_t kvBlock) {
     throw std::overflow_error("composite state pinned entry count overflowed");
   }
   kv_.retainActive(kvBlock);
+  if (entry.holdUntil) {
+    // A request resumes from the held state: the hold has done its work.
+    ++holdResumed_;
+    clearHold(entry);
+  }
   if (!entry.pins)
     ++pinnedEntries_;
   ++entry.pins;
@@ -130,6 +135,10 @@ StateUse StateCache::useState(uint64_t kvBlock) {
   // alone keeps the state.
   if (!uses++) {
     if (auto found = entries_.find(kvBlock); found != entries_.end()) {
+      if (found->second.holdUntil) {
+        ++holdResumed_;
+        clearHold(found->second);
+      }
       kv_.countStateInUse(kvBlock, true);
       makeOrdinary(kvBlock, found->second);
       reindex(kvBlock, found->second);
@@ -350,7 +359,18 @@ StateCache::checkpointCandidate(const std::optional<CacheEvictionCandidate> &aft
 
 std::optional<CacheEvictionCandidate>
 StateCache::ordinaryCandidate(const std::optional<CacheEvictionCandidate> &after) const noexcept {
-  return oldestOf(ordinary_, after);
+  // The unheld states first; the held, oldest deadline first, once none is
+  // left (hold). A held state's key is above every recency.
+  if (!after) {
+    if (auto first = ordinary_.oldest())
+      return first;
+    return held_.oldest();
+  }
+  if (after->lastUsed >= heldKeyBase)
+    return held_.next(*after);
+  if (auto next = ordinary_.next(*after))
+    return next;
+  return held_.oldest();
 }
 
 std::optional<CacheEvictionCandidate>
@@ -410,6 +430,11 @@ StateEviction StateCache::reclaim(uint64_t kvBlock) {
   const bool writable = reclaimWrites(kvBlock);
   if (writable && pending_)
     return {false, true};
+  // Nothing unheld was left to take: the hold gives way.
+  if (entry.holdUntil) {
+    ++holdOverridden_;
+    clearHold(entry);
+  }
   if (writable) {
     if (auto transfer = startWrite(kvBlock, [state = entry.ram](std::function<void()> done) {
           return state->offload(std::move(done));
@@ -450,6 +475,8 @@ bool StateCache::takesWrite(bool inUse) const noexcept {
   std::optional<CacheEvictionCandidate> oldest = inUse ? inUseWrites_.oldest() : checkpointWrites_.oldest();
   if (!oldest && !inUse)
     oldest = ordinaryWrites_.oldest();
+  if (!oldest && !inUse)
+    oldest = heldWrites_.oldest();
   const auto found = oldest ? entries_.find(oldest->id) : entries_.end();
   return found != entries_.end() && found->second.ram->canOffload();
 }
@@ -459,8 +486,11 @@ StateCache::Reclaims StateCache::reclaims(bool inUse, std::span<const uint64_t> 
   std::vector<uint64_t> keeps(kept.begin(), kept.end());
   std::ranges::sort(keeps);
   keeps.erase(std::ranges::unique(keeps).begin(), keeps.end());
-  auto candidates = static_cast<uint32_t>(checkpoints_.size() + ordinary_.size() + (inUse ? inUse_.size() : 0));
-  auto writers = static_cast<uint32_t>((result.writes ? checkpointWrites_.size() + ordinaryWrites_.size() : 0) +
+  auto candidates =
+      static_cast<uint32_t>(checkpoints_.size() + ordinary_.size() + held_.size() + (inUse ? inUse_.size() : 0));
+  auto writers = static_cast<uint32_t>((result.writes ? checkpointWrites_.size() + ordinaryWrites_.size() +
+                                                            heldWrites_.size()
+                                                      : 0) +
                                        (result.usedWrites ? inUseWrites_.size() : 0));
   for (const uint64_t kvBlock : keeps) {
     ++reclaimVisits_;
@@ -472,7 +502,7 @@ StateCache::Reclaims StateCache::reclaims(bool inUse, std::span<const uint64_t> 
   }
   // The walk's order: checkpoints, ordinary states, states in use.
   if (!pending_ && writers) {
-    for (const RecencyOrder *order : {&checkpointWrites_, &ordinaryWrites_, &inUseWrites_}) {
+    for (const RecencyOrder *order : {&checkpointWrites_, &ordinaryWrites_, &heldWrites_, &inUseWrites_}) {
       if (order == &inUseWrites_ ? !result.usedWrites : !result.writes)
         continue;
       for (auto state = order->oldest(); state && !result.staged; state = order->next(*state)) {
@@ -660,6 +690,9 @@ StateEviction StateCache::erase(uint64_t kvBlock, bool retirement) noexcept {
   RecencyOrder::unlink(target.ramNode);
   RecencyOrder::unlink(target.diskNode);
   RecencyOrder::unlink(target.writeNode);
+  RecencyOrder::unlink(target.heldNode);
+  RecencyOrder::unlink(target.heldWriteNode);
+  clearHold(target);
   const bool ram = target.ram != nullptr;
   entries_.erase(found);
   kv_.setStateMarks(kvBlock, {}, false);
@@ -700,6 +733,11 @@ StateCacheSnapshot StateCache::snapshot() const noexcept {
   result.checkpointBytes = checkpointBytes_;
   result.checkpointRetirements = checkpointRetirements_;
   result.checkpointEvictions = checkpointEvictions_;
+  result.held = heldEntries_;
+  result.heldBytes = heldBytes_;
+  result.holdResumed = holdResumed_;
+  result.holdExpired = holdExpired_;
+  result.holdOverridden = holdOverridden_;
   return result;
 }
 
@@ -736,6 +774,8 @@ StateCache::Entry &StateCache::entryFor(uint64_t kvBlock) {
   fresh.ramNode = RecencyOrder::allocate();
   fresh.diskNode = RecencyOrder::allocate();
   fresh.writeNode = RecencyOrder::allocate();
+  fresh.heldNode = RecencyOrder::allocate();
+  fresh.heldWriteNode = RecencyOrder::allocate();
   fresh.publication = publications_ + 1;
   Entry &placed = entries_.emplace(kvBlock, std::move(fresh)).first->second;
   kv_.countState(kvBlock, true, inUse(kvBlock));
@@ -812,8 +852,14 @@ void StateCache::reindex(uint64_t kvBlock, Entry &target) noexcept {
   RecencyOrder::unlink(target.ramNode);
   RecencyOrder::unlink(target.diskNode);
   RecencyOrder::unlink(target.writeNode);
+  RecencyOrder::unlink(target.heldNode);
+  RecencyOrder::unlink(target.heldWriteNode);
   const bool used = inUse(kvBlock);
-  if (candidate(kvBlock, target)) {
+  if (candidate(kvBlock, target) && target.holdUntil && !used) {
+    held_.link(target.heldNode, heldKeyBase + target.holdUntil, kvBlock);
+    if (writer(target))
+      heldWrites_.link(target.heldWriteNode, heldKeyBase + target.holdUntil, kvBlock);
+  } else if (candidate(kvBlock, target)) {
     (used ? inUse_ : target.checkpoint ? checkpoints_ : ordinary_).link(target.ramNode, target.lastUsed, kvBlock);
     if (writer(target))
       (used ? inUseWrites_ : target.checkpoint ? checkpointWrites_ : ordinaryWrites_)
@@ -829,9 +875,69 @@ void StateCache::reindex(uint64_t kvBlock, Entry &target) noexcept {
   markResumePoint();
 }
 
+bool StateCache::hold(uint64_t kvBlock, uint64_t nowMilliseconds, uint64_t untilMilliseconds) noexcept {
+  const auto found = entries_.find(kvBlock);
+  if (found == entries_.end() || found->second.invalid || !found->second.ram || untilMilliseconds <= nowMilliseconds)
+    return false;
+  Entry &target = found->second;
+  clearHold(target);
+  target.holdUntil = untilMilliseconds;
+  target.heldBytes = target.ram->bytes();
+  ++heldEntries_;
+  heldBytes_ += target.heldBytes;
+  reindex(kvBlock, target);
+  enforceHoldCap();
+  return held(kvBlock);
+}
+
+void StateCache::clearHold(Entry &target) noexcept {
+  if (!target.holdUntil)
+    return;
+  target.holdUntil = 0;
+  --heldEntries_;
+  heldBytes_ -= target.heldBytes;
+  target.heldBytes = 0;
+}
+
+// Past the cap the oldest deadline's hold ends first, whichever hold that is.
+void StateCache::enforceHoldCap() noexcept {
+  while (heldBytes_ * 100 > bytes_ * holdCapPercent_) {
+    // Held states in use are in no order; they take their hold on again once
+    // the use ends, and the use releases it before then.
+    const std::optional<CacheEvictionCandidate> oldest = held_.oldest();
+    if (!oldest)
+      return;
+    const auto found = entries_.find(oldest->id);
+    if (found == entries_.end())
+      std::terminate();
+    clearHold(found->second);
+    ++holdExpired_;
+    reindex(oldest->id, found->second);
+  }
+}
+
+void StateCache::expireHolds(uint64_t nowMilliseconds) noexcept {
+  while (const std::optional<CacheEvictionCandidate> oldest = held_.oldest()) {
+    if (oldest->lastUsed - heldKeyBase > nowMilliseconds)
+      return;
+    const auto found = entries_.find(oldest->id);
+    if (found == entries_.end())
+      std::terminate();
+    clearHold(found->second);
+    ++holdExpired_;
+    reindex(oldest->id, found->second);
+  }
+}
+
+bool StateCache::held(uint64_t kvBlock) const noexcept {
+  const auto found = entries_.find(kvBlock);
+  return found != entries_.end() && found->second.holdUntil;
+}
+
 void StateCache::discardRam(uint64_t kvBlock, Entry &target) noexcept {
   if (!target.ram)
     return;
+  clearHold(target);
   const uint64_t released = target.ram->bytes();
   bytes_ -= released;
   if (target.checkpoint)

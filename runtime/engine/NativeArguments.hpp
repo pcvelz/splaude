@@ -45,6 +45,13 @@ struct NativeArguments final {
   // --max-cache-disk-writes BYTES: the SSD cache's write budget, the most it
   // writes a day on average; zero for none.
   uint64_t maxCacheDiskWritesBytes = 0;
+  // --keep-replies on|off: a request's end keeps the reply's newest state,
+  // which a reclaim writes to the SSD cache rather than drops.
+  bool keepReplies = false;
+  // --hold-replies SECONDS|off: also holds that state, and the one before
+  // the generation prompt, out of a reclaim's first pass that long; zero for
+  // off. Implies --keep-replies.
+  double holdRepliesSeconds = 0.0;
   // --cache-history-spacing TOKENS: how far apart sparse history writes a
   // conversation's earlier turns, from Cache::kSparseHistoryFloorTokens.
   uint32_t cacheHistorySpacingTokens = Cache::kSparseHistoryTokens;

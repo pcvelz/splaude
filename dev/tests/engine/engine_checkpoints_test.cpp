@@ -735,6 +735,46 @@ void testSecondConversationResumesFromTheLastCheckpoint() {
           "the third conversation did not resume from the junction");
 }
 
+// --keep-replies and --hold-replies at a request's end: without either, no
+// state is held. With a hold, the reply's newest state and the state before
+// its generation prompt are held, for the window, from the tick the request
+// ended in, and the engine's ticks end the holds at the deadline. Without
+// the option no hold is ever taken (the existing suite's behaviour).
+void testRequestEndHoldsItsStatesForTheWindow() {
+  constexpr uint64_t window = 600 * 1000;
+  for (const bool hold : {false, true}) {
+    test::EngineHarness h({.pages = 512, .engine = {.keepReplies = hold, .holdRepliesMilliseconds = hold ? window : 0}});
+    engine::Engine &engine = h.engine;
+    // Eight conversations of their own: held bytes are capped at a quarter
+    // of the states in memory, which two states of one request would pass.
+    for (uint64_t id = 1; id <= 8; ++id) {
+      std::vector<uint32_t> prompt(200);
+      std::iota(prompt.begin(), prompt.end(), static_cast<uint32_t>(id * 10'000));
+      engine.submit(request(id, prompt));
+      h.runUntilIdle();
+    }
+    require(h.events.completedCount == 8, "the requests did not complete");
+    auto stats = engine.snapshot().resources.stateCache;
+    if (!hold) {
+      require(stats.held == 0 && stats.heldBytes == 0 && stats.holdExpired == 0,
+              "a hold was taken though --hold-replies is off");
+      continue;
+    }
+    require(stats.held >= 1 && stats.heldBytes > 0 && stats.heldBytes * 4 <= stats.bytes,
+            "the requests' ends did not hold their states within a quarter of the states in memory");
+    // The engine's tick at the deadline ends them; short of it they stay.
+    const double ended = h.now();
+    h.advanceTo(ended + window / 2);
+    static_cast<void>(h.tick());
+    require(engine.snapshot().resources.stateCache.held == stats.held, "a hold ended before its deadline");
+    h.advanceTo(ended + window + 1000);
+    static_cast<void>(h.tick());
+    stats = engine.snapshot().resources.stateCache;
+    require(stats.held == 0 && stats.heldBytes == 0 && stats.holdExpired >= 1,
+            "the engine's tick did not end the holds at their deadline");
+  }
+}
+
 // A prompt that shares less than one checkpoint interval with a cached one
 // finds no checkpoint below where they part, and one shorter than an
 // interval plans none: such a request starts from the start and keeps no
@@ -1218,6 +1258,7 @@ std::span<const test::TestCase> checkpointsTests() {
       {"testRefusedStateTakesTheCheckpointAfterItsCommand", testRefusedStateTakesTheCheckpointAfterItsCommand},
       {"testJunctionRetiresEarlierProgressPoint", testJunctionRetiresEarlierProgressPoint},
       {"testSecondConversationResumesFromTheLastCheckpoint", testSecondConversationResumesFromTheLastCheckpoint},
+      {"testRequestEndHoldsItsStatesForTheWindow", testRequestEndHoldsItsStatesForTheWindow},
       {"testShortSharedPrefixFindsAndKeepsNoCheckpoint", testShortSharedPrefixFindsAndKeepsNoCheckpoint},
       {"testKeptCheckpointGoesFirstUnderPressure", testKeptCheckpointGoesFirstUnderPressure},
       {"testSharedCheckpointSurvivesPeerReplayPoint", testSharedCheckpointSurvivesPeerReplayPoint},

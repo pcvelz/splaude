@@ -219,6 +219,12 @@ OPTIONS = {
             ["--max-cache-disk-writes=auto"],
         ],
     ),
+    "--keep-replies": ([(["--keep-replies"], True)], []),
+    "--hold-replies": values(
+        "--hold-replies",
+        {"off": 0.0, "0": 0.0, "600": 600.0, "600s": 600.0, "10m": 600.0, "1.5h": 5400.0},
+        ("-1", "-10s", "inf", "nan", "25h", "10x", "m", "soon"),
+    ),
     "--cache-history-spacing": (
         [
             (["--cache-history-spacing=8K", "--max-cache-disk=0"], 8192),
