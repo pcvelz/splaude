@@ -1127,7 +1127,7 @@ Cache::WalkCursor Cache::cursorAfter(Unit unit, uint64_t block) const {
                                                                            : Pass::NoLoss,
                     .started = true,
                     .last = unit,
-                    .lastCandidate = {block, states_.lastUsed(block)}};
+                    .lastCandidate = {block, states_.orderKey(block)}};
 }
 
 void Cache::holdAfter(const Walk &walk, WalkCursor &cursor, uint64_t staged) const {

@@ -135,7 +135,18 @@ public:
         std::copy_n(bases_[0].begin(), (4 - base) * KvCache::pageTokens, bases_[base].begin());
   }
 
+  // The state hold's clock and its choices come from the step count, not the
+  // generator, so the seeds that predate holds draw what they drew.
+  uint64_t holdClock_ = 1000, holdSteps_ = 0;
+  [[nodiscard]] bool holdDraw(uint32_t percent) const noexcept {
+    return (holdSteps_ * 2654435761ULL >> 9) % 100 < percent;
+  }
+
   void step() {
+    ++holdSteps_;
+    holdClock_ += 100;
+    if (holdSteps_ % 5 == 0)
+      cache_.expireHolds(holdClock_);
     switch (pick(0, peeks_ ? 17 : 16)) {
     case 0: start(); break;
     case 1: case 2: grow(); break;
@@ -664,6 +675,9 @@ private:
         if (chance(50))
           cache_.keepReply(cache_.checkpointState(block));
       }
+      // And a request's end holds its states for a few steps.
+      if (holdDraw(40))
+        static_cast<void>(cache_.holdState(block, holdClock_, holdClock_ + 200 + (holdSteps_ % 13) * 100));
     }
   }
 

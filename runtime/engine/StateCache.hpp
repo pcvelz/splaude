@@ -298,6 +298,11 @@ public:
   [[nodiscard]] bool pinned(uint64_t kvBlock) const noexcept;
   // When the state at this block was last used; 0 without one.
   [[nodiscard]] uint64_t lastUsed(uint64_t kvBlock) const noexcept;
+  // The key the state has in the candidate orders: its last use, or for a
+  // held state one above every recency (hold). A walk resumes after a unit
+  // by this key (Cache::cursorAfter), not by lastUsed: after a held state's
+  // lastUsed the walk would offer it again.
+  [[nodiscard]] uint64_t orderKey(uint64_t kvBlock) const noexcept;
   // A reclaim of the state at this block writes it: it has no disk copy, is
   // no opportunistic reply's (markReply), and the tier takes its write.
   [[nodiscard]] bool reclaimWrites(uint64_t kvBlock) const noexcept;
@@ -403,10 +408,8 @@ private:
     // A writable RAM copy a reclaim may take without a disk copy waits in
     // the order of its class's writes too.
     RecencyOrder::Node writeNode;
-    // Held RAM copies wait in the order of their deadlines, apart from their
-    // classes, and those a reclaim writes in an order of writes of their own.
+    // Held RAM copies are also in the order of their deadlines (held_).
     RecencyOrder::Node heldNode;
-    RecencyOrder::Node heldWriteNode;
   };
   // A held state's key sits above every recency, so a walk that has passed
   // the unheld states of a class comes to the held.
@@ -499,9 +502,9 @@ private:
   RecencyOrder ordinaryWrites_;
   RecencyOrder checkpointWrites_;
   RecencyOrder inUseWrites_;
-  // The held RAM copies by deadline, and of them those a reclaim writes.
+  // The held RAM copies by deadline, an index for expiry and the cap; the
+  // walk's orders hold them too, above every unheld state.
   RecencyOrder held_;
-  RecencyOrder heldWrites_;
   uint64_t holdCapPercent_ = defaultHoldCapPercent;
   uint32_t heldEntries_ = 0;
   uint64_t heldBytes_ = 0;

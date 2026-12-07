@@ -286,7 +286,10 @@ uint64_t StateCache::resumePoint() const noexcept {
   // one: checkpoints can survive cancellation but remain disposable. A state
   // in use needs no such protection: only a claim that reaches InUse takes
   // it (ReclaimClass), after everything else.
+  // A held state, above every recency in the order, is not the newest.
   std::optional<CacheEvictionCandidate> newest = ordinary_.newest();
+  while (newest && newest->lastUsed >= heldKeyBase)
+    newest = ordinary_.previous(*newest);
   if (!newest)
     newest = checkpoints_.newest();
   return newest ? newest->id : 0;
@@ -359,18 +362,11 @@ StateCache::checkpointCandidate(const std::optional<CacheEvictionCandidate> &aft
 
 std::optional<CacheEvictionCandidate>
 StateCache::ordinaryCandidate(const std::optional<CacheEvictionCandidate> &after) const noexcept {
-  // The unheld states first; the held, oldest deadline first, once none is
-  // left (hold). A held state's key is above every recency.
-  if (!after) {
-    if (auto first = ordinary_.oldest())
-      return first;
-    return held_.oldest();
-  }
-  if (after->lastUsed >= heldKeyBase)
-    return held_.next(*after);
-  if (auto next = ordinary_.next(*after))
-    return next;
-  return held_.oldest();
+  // A held state sits in this order too, its key above every recency: the
+  // unheld states first, then the held, oldest deadline first (hold). One
+  // order, so that `after` is a position in it whatever the caller took it
+  // from (a walk's cursor may hold a unit of another kind).
+  return oldestOf(ordinary_, after);
 }
 
 std::optional<CacheEvictionCandidate>
@@ -381,7 +377,11 @@ StateCache::inUseCandidate(const std::optional<CacheEvictionCandidate> &after) c
 std::optional<CacheEvictionCandidate>
 StateCache::newestCandidate(bool checkpoint, const std::optional<CacheEvictionCandidate> &before) const noexcept {
   const RecencyOrder &order = checkpoint ? checkpoints_ : ordinary_;
-  return before ? order.previous(*before) : order.newest();
+  std::optional<CacheEvictionCandidate> found = before ? order.previous(*before) : order.newest();
+  // The newest unheld: a held state sits above every recency in the order.
+  while (found && found->lastUsed >= heldKeyBase)
+    found = order.previous(*found);
+  return found;
 }
 
 StateCache::Order StateCache::orderOf(uint64_t kvBlock) const noexcept {
@@ -466,6 +466,13 @@ uint64_t StateCache::lastUsed(uint64_t kvBlock) const noexcept {
   return found == entries_.end() ? 0 : found->second.lastUsed;
 }
 
+uint64_t StateCache::orderKey(uint64_t kvBlock) const noexcept {
+  const auto found = entries_.find(kvBlock);
+  if (found == entries_.end())
+    return 0;
+  return found->second.holdUntil && !inUse(kvBlock) ? heldKeyBase + found->second.holdUntil : found->second.lastUsed;
+}
+
 bool StateCache::reclaimWrites(uint64_t kvBlock) const noexcept {
   const auto found = entries_.find(kvBlock);
   return found != entries_.end() && writer(found->second) && found->second.ram->canOffload();
@@ -475,8 +482,6 @@ bool StateCache::takesWrite(bool inUse) const noexcept {
   std::optional<CacheEvictionCandidate> oldest = inUse ? inUseWrites_.oldest() : checkpointWrites_.oldest();
   if (!oldest && !inUse)
     oldest = ordinaryWrites_.oldest();
-  if (!oldest && !inUse)
-    oldest = heldWrites_.oldest();
   const auto found = oldest ? entries_.find(oldest->id) : entries_.end();
   return found != entries_.end() && found->second.ram->canOffload();
 }
@@ -486,11 +491,8 @@ StateCache::Reclaims StateCache::reclaims(bool inUse, std::span<const uint64_t> 
   std::vector<uint64_t> keeps(kept.begin(), kept.end());
   std::ranges::sort(keeps);
   keeps.erase(std::ranges::unique(keeps).begin(), keeps.end());
-  auto candidates =
-      static_cast<uint32_t>(checkpoints_.size() + ordinary_.size() + held_.size() + (inUse ? inUse_.size() : 0));
-  auto writers = static_cast<uint32_t>((result.writes ? checkpointWrites_.size() + ordinaryWrites_.size() +
-                                                            heldWrites_.size()
-                                                      : 0) +
+  auto candidates = static_cast<uint32_t>(checkpoints_.size() + ordinary_.size() + (inUse ? inUse_.size() : 0));
+  auto writers = static_cast<uint32_t>((result.writes ? checkpointWrites_.size() + ordinaryWrites_.size() : 0) +
                                        (result.usedWrites ? inUseWrites_.size() : 0));
   for (const uint64_t kvBlock : keeps) {
     ++reclaimVisits_;
@@ -502,7 +504,7 @@ StateCache::Reclaims StateCache::reclaims(bool inUse, std::span<const uint64_t> 
   }
   // The walk's order: checkpoints, ordinary states, states in use.
   if (!pending_ && writers) {
-    for (const RecencyOrder *order : {&checkpointWrites_, &ordinaryWrites_, &heldWrites_, &inUseWrites_}) {
+    for (const RecencyOrder *order : {&checkpointWrites_, &ordinaryWrites_, &inUseWrites_}) {
       if (order == &inUseWrites_ ? !result.usedWrites : !result.writes)
         continue;
       for (auto state = order->oldest(); state && !result.staged; state = order->next(*state)) {
@@ -691,7 +693,6 @@ StateEviction StateCache::erase(uint64_t kvBlock, bool retirement) noexcept {
   RecencyOrder::unlink(target.diskNode);
   RecencyOrder::unlink(target.writeNode);
   RecencyOrder::unlink(target.heldNode);
-  RecencyOrder::unlink(target.heldWriteNode);
   clearHold(target);
   const bool ram = target.ram != nullptr;
   entries_.erase(found);
@@ -775,7 +776,6 @@ StateCache::Entry &StateCache::entryFor(uint64_t kvBlock) {
   fresh.diskNode = RecencyOrder::allocate();
   fresh.writeNode = RecencyOrder::allocate();
   fresh.heldNode = RecencyOrder::allocate();
-  fresh.heldWriteNode = RecencyOrder::allocate();
   fresh.publication = publications_ + 1;
   Entry &placed = entries_.emplace(kvBlock, std::move(fresh)).first->second;
   kv_.countState(kvBlock, true, inUse(kvBlock));
@@ -853,17 +853,18 @@ void StateCache::reindex(uint64_t kvBlock, Entry &target) noexcept {
   RecencyOrder::unlink(target.diskNode);
   RecencyOrder::unlink(target.writeNode);
   RecencyOrder::unlink(target.heldNode);
-  RecencyOrder::unlink(target.heldWriteNode);
   const bool used = inUse(kvBlock);
-  if (candidate(kvBlock, target) && target.holdUntil && !used) {
-    held_.link(target.heldNode, heldKeyBase + target.holdUntil, kvBlock);
+  if (candidate(kvBlock, target)) {
+    // A held state, checkpoint or not, waits in the ordinary orders at a key
+    // above every recency (hold); held_ only orders the holds by deadline.
+    const bool heldNow = target.holdUntil && !used;
+    const uint64_t key = heldNow ? heldKeyBase + target.holdUntil : target.lastUsed;
+    if (heldNow)
+      held_.link(target.heldNode, key, kvBlock);
+    (used ? inUse_ : target.checkpoint && !heldNow ? checkpoints_ : ordinary_).link(target.ramNode, key, kvBlock);
     if (writer(target))
-      heldWrites_.link(target.heldWriteNode, heldKeyBase + target.holdUntil, kvBlock);
-  } else if (candidate(kvBlock, target)) {
-    (used ? inUse_ : target.checkpoint ? checkpoints_ : ordinary_).link(target.ramNode, target.lastUsed, kvBlock);
-    if (writer(target))
-      (used ? inUseWrites_ : target.checkpoint ? checkpointWrites_ : ordinaryWrites_)
-          .link(target.writeNode, target.lastUsed, kvBlock);
+      (used ? inUseWrites_ : target.checkpoint && !heldNow ? checkpointWrites_ : ordinaryWrites_)
+          .link(target.writeNode, key, kvBlock);
   }
   if (target.disk && !writing(kvBlock) && !target.pins && !target.invalid)
     (target.ram ? duplicates_ : used ? inUseOnDisk_ : diskOnly_)
