@@ -155,7 +155,7 @@ struct ServeSettingsTests {
         let ssd = "Needs the SSD cache (SSD Cache Size not Off)."
         #expect(LaunchOption.all.filter { !$0.applies(off) }.map { [$0.flag, $0.lacks(off)] } == [
             ["--sparse-kv-memory", ssd], ["--max-cache-disk-writes", ssd], ["--cache-history-spacing", ssd],
-            ["--persistent-cache", ssd],
+            ["--persistent-cache", ssd], ["--keep-replies", ssd], ["--hold-replies", ssd],
             ["--cache-dir", "Needs Keep after stopping on. \(ssd)"],
             ["--announce-served-name", "Needs a served model name."],
             ["--max-image-pixels", "Needs the model’s vision (Text only off)."],

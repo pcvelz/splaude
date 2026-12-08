@@ -525,6 +525,17 @@ extension LaunchOption {
             help: "The next start of the model goes on from the prompts it kept.",
             section: .cache, kind: .toggle(on: true), requires: [ssdCache]),
         LaunchOption(
+            flag: "--keep-replies", title: "Keep replies",
+            help: "A reply’s last state goes to the SSD cache when memory runs short, so an agent’s next turn goes on from it instead of reading its context again.",
+            section: .cache, kind: .toggle(on: true), requires: [ssdCache]),
+        LaunchOption(
+            flag: "--hold-replies", title: "Hold replies",
+            help: "Also holds that state for a while against reclaim, so an agent back from a tool call finds it in memory. Implies Keep replies.",
+            section: .cache,
+            kind: .choice(standard: "Off", choices: [("600s", "For 10 Minutes")],
+                          custom: duration(message: "Seconds, or with s, m or h, such as 5m.")),
+            requires: [ssdCache]),
+        LaunchOption(
             flag: "--cache-dir", title: "Folder",
             help: "Where the SSD cache it keeps lives.",
             section: .cache, kind: .folder,
