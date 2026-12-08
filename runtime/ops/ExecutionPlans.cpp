@@ -142,7 +142,9 @@ std::vector<uint32_t> ExecutionPlans::prefillRowClasses(std::optional<std::pair<
     MoeConfig config{};
     if (moe)
       config = selectMoe(calibration(), linear_.int8Activations(), StepKind::Prefill, moe->first, moe->second, rows);
-    const std::tuple key{tile, named ? plan.storageRows() : 0, config.expertTile, config.int8Passes,
+    const std::tuple key{tile,
+                         tile == LinearTile::GgufColumn ? columnKernelRows(rows) : named ? plan.storageRows() : 0u,
+                         config.expertTile, config.int8Passes,
                          hyperNorms ? hyperNormGroupRows(rows) : 0u};
     const std::set<std::string> kernels = relativeKernels(*this, relativeAttention, kvLayout, rows);
     if (first.empty() || key != last || !std::ranges::includes(warmed, kernels)) {
@@ -188,7 +190,9 @@ std::vector<uint32_t> ExecutionPlans::decodeRowClasses(uint32_t mostRows,
     MoeConfig config{};
     if (moe)
       config = selectMoe(calibration(), linear_.int8Activations(), StepKind::Decode, moe->first, moe->second, rows);
-    const std::tuple key{tile, named ? plan.storageRows() : 0, floats.neuralAccelerator && rows >= floats.minimumRows,
+    const std::tuple key{tile,
+                         tile == LinearTile::GgufColumn ? columnKernelRows(rows) : named ? plan.storageRows() : 0u,
+                         floats.neuralAccelerator && rows >= floats.minimumRows,
                          uint32_t(config.expertTile), moe && MoE::plan(moe->first, rows, config).narrow(),
                          uint32_t(config.gateUpPartitions), uint32_t(config.downPartitions),
                          kernels.messageGates ? MessageGate::groupRows(rows) : 0u,

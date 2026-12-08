@@ -146,6 +146,10 @@ struct ProjectionCalibration final {
   // threadgroups than this many per core runs the narrow prefill tile
   // (prefillColumns); 0 never.
   uint32_t narrowPrefillWaves = 0;
+  // Most live rows the column tile (GgufColumn) runs on this family (up to
+  // GGUF_COLUMN_LINEAR_MAX_ROWS); Apple9 Pro runs 4-row column tiles where the
+  // 8-row register tile pays Table16 prep and loses fused HyperLow.
+  uint32_t columnMaxRows = GGUF_COLUMN_ROWS;
 };
 
 struct FloatTileCalibration final {
@@ -245,6 +249,7 @@ struct MoePartitionLaw final {
   StagedOccupancy occupancy;
   uint32_t fromWaves;
   uint32_t waves;
+  uint32_t fromRows = 1;
 };
 
 // The MoE expert passes' tiles (selectMoe).
@@ -512,6 +517,11 @@ inline constexpr uint32_t kApple9LargeNarrowPrefillWaves = 2;
 inline constexpr ProjectionCalibration kApple9LargeProjection = [] {
   ProjectionCalibration row = kApple9Projection;
   row.narrowPrefillWaves = kApple9LargeNarrowPrefillWaves;
+  return row;
+}();
+inline constexpr ProjectionCalibration kApple9ProProjection = [] {
+  ProjectionCalibration row = kApple9Projection;
+  row.columnMaxRows = GGUF_COLUMN_LINEAR_MAX_ROWS;
   return row;
 }();
 inline constexpr ProjectionCalibration kApple10Projection{
@@ -791,6 +801,10 @@ inline constexpr MoePartitionLaw kApple10ProMoePartitions{kApple10StagedLaw.tile
 // Ultra).
 inline constexpr uint32_t kApple10MoeNarrowRows = MOE_NARROW_ROWS;
 inline constexpr uint32_t kApple9MoeNarrowRows = 8;
+// Measured on 20-core M4 Pro (Apple9, af4g64/af4g64/af5g64 35B MoE):
+// 2/2 at rows 2-3 (-5.9% to -11.1%), 2/1 at rows 4 and 8 (-4.5%, -4.3%).
+inline constexpr MoePartitionLaw kApple9ProMoePartitions{
+    .occupancy = {.resident = 10, .saturating = 0, .following = 0}, .fromWaves = 1, .waves = 5, .fromRows = 2};
 
 // ---- The DFlash2 draft --------------------------------------------------------
 
@@ -857,6 +871,8 @@ inline KernelCalibration KernelCalibration::of(const DeviceCapabilities &device)
                        : cores < kApple10ProMoeFromCores ? kApple10SixteenCoreMoe
                                                          : kApple10ProMoe;
   if (gpu == GpuClass::Apple10) moe.partitions = pro ? kApple10ProMoePartitions : kApple10MoePartitions;
+  const bool apple9Pro = gpu == GpuClass::Apple9 && cores >= 14 && cores <= 24;
+  if (apple9Pro) moe.partitions = kApple9ProMoePartitions;
   moe.narrowRows = gpu == GpuClass::Apple9 ? kApple9MoeNarrowRows : kApple10MoeNarrowRows;
   if (gpu != GpuClass::Apple9)
     return {cores,
@@ -865,8 +881,10 @@ inline KernelCalibration KernelCalibration::of(const DeviceCapabilities &device)
                                               : kApple10Projection,
             kApple10FloatTile, kApple10DenseTile, attention, moe, kApple10Draft, kApple10Gdn, kHyperNorm,
             device.memoryBytesPerSecond};
-  return {cores, cores > kApple9ProGpuCores ? kApple9LargeProjection : kApple9Projection, kApple9FloatTile,
-          kApple9DenseTile, attention, moe, kApple10Draft, kApple9Gdn, kHyperNorm, device.memoryBytesPerSecond};
+  return {cores,
+          cores > kApple9ProGpuCores ? kApple9LargeProjection : apple9Pro ? kApple9ProProjection : kApple9Projection,
+          kApple9FloatTile, kApple9DenseTile, attention, moe, kApple10Draft, kApple9Gdn, kHyperNorm,
+          device.memoryBytesPerSecond};
 }
 
 } // namespace splash::ops

@@ -54,6 +54,7 @@
 // GGUF_COLUMN_SPLITS simdgroups of GGUF_COLUMN_COLUMNS columns, one a lane,
 // each summing its part of K.
 #define GGUF_COLUMN_ROWS 2u
+#define GGUF_COLUMN_LINEAR_MAX_ROWS 3u
 #define GGUF_COLUMN_COLUMNS 32u
 #define GGUF_COLUMN_SPLITS 8u
 #define GGUF_COLUMN_THREADS (GGUF_COLUMN_SPLITS * 32u)

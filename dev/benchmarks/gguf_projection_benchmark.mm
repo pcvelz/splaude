@@ -362,12 +362,12 @@ int main(int argc, char **argv) {
         const std::string line = "R" + std::to_string(rows);
         const LinearConfig policy = linear.plan(w, ring.front(), pairGate).configuration();
         // The column tile at every K split that keeps a group per simdgroup.
-        for (uint32_t splits = 1; rows <= GGUF_COLUMN_ROWS && splits <= LinearConfig::kMaximumSplits &&
+        for (uint32_t splits = 1; rows <= GGUF_COLUMN_LINEAR_MAX_ROWS && splits <= LinearConfig::kMaximumSplits &&
                                   K / 32 >= splits * GGUF_COLUMN_SPLITS;
              splits *= 2) {
           const LinearConfig column{.tile = LinearTile::GgufColumn, .splits = splits,
                                     .oneGateUpPass = pairGate != nullptr};
-          cases.push_back({line, "column S" + std::to_string(splits), Linear::plan(w, column, FloatOutput::BFloat16),
+          cases.push_back({line, "column S" + std::to_string(splits), Linear::plan(w, column, destination),
                            column == policy, {}});
         }
         if (rows <= GGUF_COLUMN_ROWS) continue;
