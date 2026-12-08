@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from dev.tools import appcast, package_app
 
-RELEASES = "https://github.com/incoai/splash/releases"
+RELEASES = package_app.RELEASES
 APPCAST = """<?xml version="1.0" standalone="yes"?>
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
     <channel>
