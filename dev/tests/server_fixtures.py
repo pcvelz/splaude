@@ -968,6 +968,8 @@ def main_args(**overrides):
             "max_cache_disk_writes": 0,
             "cache_history_spacing": serve_options.DEFAULT_CACHE_HISTORY_SPACING,
             "persistent_cache": False,
+            "keep_replies": False,
+            "hold_replies": 0.0,
             "cache_dir": None,
             "decode_share": None,
             "max_concurrent_requests": serve_options.DEFAULT_CONCURRENT_REQUESTS,
