@@ -509,13 +509,17 @@ def _gguf_target(repo, variant, language_only, scratch):
     return target
 
 
-def gguf_target(repo, names, scratch, *, projector=None):
+def gguf_target(repo, names, scratch, *, projector=None, table=None):
     """The GGUF target whose files in repo are names, one or a split GGUF's
     parts in split order, its configuration and headers written into
     scratch. projector, for a model that serves images, gives the name and
     header of its vision projector in repo for the family's tower
     (select_vision): called once the text configuration passed, for a family
-    whose models have a vision tower; the others serve text only."""
+    whose models have a vision tower; the others serve text only. table
+    names the GGUF file in repo whose n-gram table the target loads in place
+    of its own (`splash serve --ple`): the engine's model check, given its
+    header with the target's, refuses one whose tensors are not the
+    target's of their names and shapes."""
     # A split GGUF's parts lie side by side in target/, where the native
     # loader finds them by their -0000K-of-0000N names, and their headers in
     # scratch's target/, where the engine's model check finds them.
@@ -527,6 +531,14 @@ def gguf_target(repo, names, scratch, *, projector=None):
         with repo.open(part) as stream:
             headers.append(gguf.Metadata(stream, tensors=True))
         (target / Path(part).name).write_bytes(headers[-1].raw)
+    if table is not None:
+        try:
+            with repo.open(table) as stream:
+                header = gguf.Metadata(stream, tensors=True)
+        except models.ModelError as error:
+            raise models.ModelError(f"table file {table}: {error}") from None
+        (scratch / assembly.GGUF_TABLE).write_bytes(header.raw)
+        files[assembly.GGUF_TABLE] = table
     # The first part's metadata describes the model.
     config = scratch / "config.json"
     config.write_bytes(models.json_bytes(gguf.model_config(headers[0])))
