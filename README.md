@@ -181,6 +181,12 @@ Every option is off unless you set it, so without them Splaude behaves like Spla
 | `-m` / `--model-file PATH` | Report which model file is served. | Splaude only |
 | (relaunch) | A new engine starts only after the old one exits. | merged, [#616](https://github.com/incoai/splash/pull/616) |
 
+**For model files**
+
+| Option | What it does | Upstream |
+|---|---|---|
+| `--ple FILE` | With `--model-dir`, load a Qwen4-35B-A3B or Qwen3.8-Flash-Next GGUF's n-gram table from another GGUF file, such as Unsloth's Q8_0 table under a quant that ships an IQ4_NL one, as llama.cpp's `--ple` does. | Splaude only |
+
 ## More
 
 Splaude is Splash with the options above, so everything else in Splash applies
