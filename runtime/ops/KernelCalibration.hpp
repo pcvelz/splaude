@@ -147,7 +147,7 @@ struct ProjectionCalibration final {
   // (prefillColumns); 0 never.
   uint32_t narrowPrefillWaves = 0;
   // Most live rows the column tile (GgufColumn) runs on this family (up to
-  // GGUF_COLUMN_LINEAR_MAX_ROWS); Apple9 Pro runs 4-row column tiles where the
+  // GGUF_COLUMN_LINEAR_MAX_ROWS); Apple9 Pro runs 3-row column tiles where the
   // 8-row register tile pays Table16 prep and loses fused HyperLow.
   uint32_t columnMaxRows = GGUF_COLUMN_ROWS;
 };

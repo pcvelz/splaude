@@ -944,14 +944,14 @@ void columnPlans() {
           }
       }
   for (const auto &[w, config, rule] :
-       {std::tuple{LinearWorkload{{4096, 2048}, GGUF_COLUMN_ROWS + 1, LinearEpilogue::None},
+       {std::tuple{LinearWorkload{{4096, 2048}, GGUF_COLUMN_LINEAR_MAX_ROWS + 1, LinearEpilogue::None},
                    LinearConfig{.tile = LinearTile::GgufColumn}, "more rows"},
         {LinearWorkload{{4096, 2048}, 1, LinearEpilogue::None},
          LinearConfig{.tile = LinearTile::GgufColumn, .splits = 16}, "a partition of fewer groups than simdgroups"},
         {LinearWorkload{{4096, 2048}, 1, LinearEpilogue::UpWithGate},
          LinearConfig{.tile = LinearTile::GgufColumn}, "an up-with-gate"}})
     rejects([&] { (void)Linear::plan(w, config, FloatOutput::BFloat16); },
-            "the column block tile takes up to GGUF_COLUMN_ROWS rows, a group per simdgroup, no up-with-gate",
+            "the column block tile takes up to GGUF_COLUMN_LINEAR_MAX_ROWS rows, a group per simdgroup, no up-with-gate",
             std::string("the column tile ran ") + rule);
   std::cout << "column plans: ok\n";
 }

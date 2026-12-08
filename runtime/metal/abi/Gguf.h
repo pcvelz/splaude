@@ -59,7 +59,7 @@
 #define GGUF_COLUMN_SPLITS 8u
 #define GGUF_COLUMN_THREADS (GGUF_COLUMN_SPLITS * 32u)
 struct GgufColumnParams {
-  uint32_t rows;        // live rows, 1 to GGUF_COLUMN_ROWS
+  uint32_t rows;        // live rows, 1 to GGUF_COLUMN_LINEAR_MAX_ROWS
   uint32_t input_size;  // K
   uint32_t out_stride;  // columns of a destination row
   uint32_t out_offset;  // first destination column of the tensor
@@ -70,7 +70,7 @@ static_assert(sizeof(GgufColumnParams) == 24, "GGUF column parameters are 24 byt
 // A fused projection's segments on the column tile (gguf_column_fused), as
 // GgufDecodeFusedParams's on the staged tile.
 struct GgufColumnFusedParams {
-  uint32_t rows;        // live rows, 1 to GGUF_COLUMN_ROWS
+  uint32_t rows;        // live rows, 1 to GGUF_COLUMN_LINEAR_MAX_ROWS
   uint32_t input_size;  // K
   uint32_t out_stride;  // columns of a destination row
   uint32_t cols[3];     // columns per segment; 0 past the last
