@@ -1,6 +1,7 @@
 #include "metal/abi/KernelABI.h"
 #include "metal/kernels/common/draft_context_kv.h"
 #include "metal/kernels/common/draft_context_window.h"
+#include "metal/kernels/common/gguf_sgmatrix.h"
 #include "metal/kernels/common/lane_bindings.h"
 #include "metal/kernels/common/rms_inverse.h"
 
@@ -525,6 +526,52 @@ kernel void draft_conv(device const bfloat *input [[buffer(0)]],
                    residual + batch * Rows * hidden,
                    output + batch * Rows * hidden, params.finish != 0,
                    params.hidden, group.x, thread_index);
+}
+
+// Prepare-stage draft convolution writing both plain output and the Table16
+// layout read by a following GgufRegister projection (qkv or gate/up).
+// Grid {hidden / 256, lanes * SPLASH_DRAFT_QUERY_ROWS, 1}, 128 threads (4 simdgroups
+// of 32 lanes, each simdgroup covering one 64-value span of one row).
+kernel void draft_conv_table16(device const bfloat *input [[buffer(0)]],
+                               device const bfloat *dynamic [[buffer(1)]],
+                               device const bfloat *base [[buffer(2)]],
+                               device bfloat *output [[buffer(3)]],
+                               device bfloat *table [[buffer(4)]],
+                               device float *sums [[buffer(5)]],
+                               constant DraftConvBatchParams &params [[buffer(6)]],
+                               uint2 group [[threadgroup_position_in_grid]],
+                               uint lane [[thread_index_in_simdgroup]],
+                               uint sg [[simdgroup_index_in_threadgroup]]) {
+  constexpr uint Rows = SPLASH_DRAFT_QUERY_ROWS;
+  static_assert(Rows == gguf_sg::kRows, "one draft lane fills one Table16 tile");
+  const uint hidden = params.hidden;
+  const uint conv_groups = hidden / SPLASH_DRAFT_CONVOLUTION_GROUP;
+  const uint dynamic_width = draft_dynamic_width(hidden);
+  const uint batch = group.y / Rows;
+  const uint row = group.y % Rows;
+  const uint span = group.x * 4 + sg;
+  const uint c0 = span * 64 + 2 * lane;
+  if (c0 + 1 >= hidden) return;
+  device const bfloat *in_b = input + ulong(batch) * Rows * hidden;
+  device const bfloat *dyn_b = dynamic + ulong(batch) * Rows * dynamic_width;
+  device bfloat *out_b = output + ulong(batch) * Rows * hidden;
+  const auto eval_ch = [&](uint ch) -> bfloat {
+    const uint cg = ch / SPLASH_DRAFT_CONVOLUTION_GROUP;
+    float v = float(in_b[ulong(row) * hidden + ch]) *
+              (float(base[ch]) + float(dyn_b[ulong(row) * dynamic_width + cg]));
+    if (row > 0) {
+      v += float(in_b[ulong(row - 1) * hidden + ch]) *
+           (float(base[hidden + ch]) + float(dyn_b[ulong(row) * dynamic_width + conv_groups + cg]));
+    }
+    return bfloat(v);
+  };
+  const bfloat a = eval_ch(c0);
+  const bfloat b = eval_ch(c0 + 1);
+  out_b[ulong(row) * hidden + c0] = a;
+  out_b[ulong(row) * hidden + c0 + 1] = b;
+  gguf_sg::Table16::write(table + ulong(batch) * hidden * gguf_sg::kRows,
+                          sums + ulong(batch) * gguf_sg::Table16::sums_per_tile(hidden),
+                          hidden, span, row, lane, a, b);
 }
 
 template <uint QHeads, uint KVHeads>

@@ -144,10 +144,12 @@ DraftAttentionPlan DraftAttention::plan(DraftAttentionShape shape, uint32_t lane
   return {shape, lanes, splits};
 }
 
-void DraftAttention::addConvolution(metal::CommandGraph &graph,
-                                    DraftConvolutionBuffers buffers,
-                                    const DraftAttentionPlan &plan,
-                                    DraftConvolutionStage stage) {
+PreparedInput DraftAttention::addConvolution(metal::CommandGraph &graph,
+                                             DraftConvolutionBuffers buffers,
+                                             const DraftAttentionPlan &plan,
+                                             DraftConvolutionStage stage,
+                                             LinearScratch scratch,
+                                             LinearInput layout) {
   // Every stage has a case, so a new one fails -Wswitch here.
   uint32_t finish = 0;
   switch (stage) {
@@ -159,7 +161,6 @@ void DraftAttention::addConvolution(metal::CommandGraph &graph,
   }
   const auto shape = plan.shape();
   const auto workspace = plan.workspace();
-  const uint32_t groups = phaseGroups(uint64_t{kRows} * shape.hiddenSize);
   const uint32_t lanes = plan.lanes();
   requireBytes(buffers.input, workspace.convolutionBytes, "draft convolution input");
   requireBytes(buffers.output, workspace.convolutionBytes, "draft convolution output");
@@ -169,11 +170,21 @@ void DraftAttention::addConvolution(metal::CommandGraph &graph,
                uint64_t{SPLASH_DRAFT_CONVOLUTION_STAGES} * SPLASH_DRAFT_CONVOLUTION_TAPS * shape.hiddenSize * 2,
                "draft convolution weight");
   const DraftConvBatchParams params{finish, shape.hiddenSize};
+  if (stage == DraftConvolutionStage::Prepare && layout == LinearInput::Table16 && shape.hiddenSize % 256 == 0) {
+    requireTableScratch(scratch, layout, shape.hiddenSize, lanes * kRows);
+    graph.add("draft_conv_table16",
+              {std::move(buffers.input), std::move(buffers.dynamic),
+               std::move(buffers.weights), buffers.output, scratch.input, scratch.sums},
+              params, {shape.hiddenSize / 256, lanes * kRows, 1}, {128, 1, 1});
+    return {std::move(buffers.output), layout};
+  }
+  const uint32_t groups = phaseGroups(uint64_t{kRows} * shape.hiddenSize);
   graph.add("draft_conv",
             {std::move(buffers.input), std::move(buffers.dynamic),
              std::move(buffers.weights), std::move(buffers.residual),
              std::move(buffers.output)},
             params, {groups, lanes, 1});
+  return {};
 }
 
 void DraftAttention::addPrepare(metal::CommandGraph &graph,

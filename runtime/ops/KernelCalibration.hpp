@@ -806,9 +806,9 @@ inline constexpr MoePartitionLaw kApple10ProMoePartitions{kApple10StagedLaw.tile
 inline constexpr uint32_t kApple10MoeNarrowRows = MOE_NARROW_ROWS;
 inline constexpr uint32_t kApple9MoeNarrowRows = 8;
 // Measured on 20-core M4 Pro (Apple9, af4g64/af4g64/af5g64 35B MoE):
-// 2/2 at rows 2-3 (-5.9% to -11.1%), 2/1 at rows 4 and 8 (-4.5%, -4.3%).
+// 2/2 at rows 2-3 (-5.9% to -11.1%), 2/1 at rows 4, 8 and 16 pooled (-4.5%, -4.3%, -3.2%).
 inline constexpr MoePartitionLaw kApple9ProMoePartitions{
-    .occupancy = {.resident = 10, .saturating = 0, .following = 0}, .fromWaves = 1, .waves = 5, .fromRows = 2};
+    .occupancy = {.resident = 10, .saturating = 0, .following = 0}, .fromWaves = 1, .waves = 9, .fromRows = 2};
 
 // ---- The DFlash2 draft --------------------------------------------------------
 

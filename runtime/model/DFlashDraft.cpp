@@ -304,13 +304,16 @@ void DFlashDraft::addLayers(metal::CommandGraph &graph, const DFlashDecodeBuffer
                {.input = buffers.normalized, .output = buffers.dynamic, .scratch = scratch,
                 .prepared = attentionNormalized},
                weights.attentionDynamic, attentionDynamicPlan);
-    ops::DraftAttention::addConvolution(
+    const ops::LinearPlan qkvPlan = linear.plan(weights.qkvProjection, rows);
+    const ops::PreparedInput qkvPrepared = ops::DraftAttention::addConvolution(
         graph,
         {buffers.normalized, buffers.dynamic, weights.attentionConvolution,
          buffers.hidden[current], buffers.convolved},
-        attentionPlan, ops::DraftConvolutionStage::Prepare);
-    linear.add(graph, {.input = buffers.convolved, .output = buffers.proposalQkv, .scratch = scratch},
-               weights.qkvProjection, linear.plan(weights.qkvProjection, rows));
+        attentionPlan, ops::DraftConvolutionStage::Prepare, scratch, qkvPlan.input());
+    linear.add(graph,
+               {.input = buffers.convolved, .output = buffers.proposalQkv, .scratch = scratch,
+                .prepared = qkvPrepared},
+               weights.qkvProjection, qkvPlan);
     ops::DraftAttention::addPrepare(
         graph,
         {buffers.proposalQkv, buffers.attention, weights.queryNorm,
@@ -336,17 +339,17 @@ void DFlashDraft::addLayers(metal::CommandGraph &graph, const DFlashDecodeBuffer
                {.input = buffers.normalized, .output = buffers.dynamic, .scratch = scratch,
                 .prepared = mlpNormalized},
                weights.mlpDynamic, mlpDynamicPlan);
-    ops::DraftAttention::addConvolution(
+    const ops::LinearPlan gateUpPlan =
+        linear.plan(weights.upProjection, rows, ops::LinearEpilogue::GateUp, &weights.gateProjection);
+    const ops::PreparedInput gateUpPrepared = ops::DraftAttention::addConvolution(
         graph,
         {buffers.normalized, buffers.dynamic, weights.mlpConvolution,
          buffers.residual, buffers.convolved},
-        attentionPlan, ops::DraftConvolutionStage::Prepare);
+        attentionPlan, ops::DraftConvolutionStage::Prepare, scratch, gateUpPlan.input());
     linear.add(graph,
                {.input = buffers.convolved, .output = buffers.intermediate, .gateScratch = buffers.gateScratch,
-                .scratch = scratch},
-               weights.upProjection,
-               linear.plan(weights.upProjection, rows, ops::LinearEpilogue::GateUp, &weights.gateProjection),
-               &weights.gateProjection);
+                .scratch = scratch, .prepared = gateUpPrepared},
+               weights.upProjection, gateUpPlan, &weights.gateProjection);
     linear.add(graph, {.input = buffers.intermediate, .output = buffers.projected, .scratch = scratch},
                weights.downProjection, linear.plan(weights.downProjection, rows));
     ops::DraftAttention::addConvolution(
