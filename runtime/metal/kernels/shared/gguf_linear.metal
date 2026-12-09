@@ -11,6 +11,7 @@
 #include "metal/abi/DenseLinear.h"
 #include "metal/kernels/common/dense_epilogue.h"
 #include "metal/kernels/common/gguf_segments.h"
+#include "metal/kernels/common/gguf_sgmatrix.h"
 #include "metal/kernels/common/gguf_staged_tile.h"
 #include "metal/kernels/common/split_reduce.h"
 
@@ -234,6 +235,161 @@ QUANT_FORMATS(GGUF_DECODE_FORMAT)
 #undef GGUF_DECODE_ROWS
 #undef GGUF_DECODE
 
+// Staged-tile fused hyper-connection up projection + stream average (and optional Table16
+// preparation for the next register-tile projection): grid (hidden / 32, 1, 1), 4 simdgroups
+// (128 threads, 1 simdgroup per stream) = 256 simdgroups total matching plain gguf_decode.
+// Each simdgroup runs a single contiguous 32-column staged_accumulate for its stream, writes
+// bf16 gates to threadgroup memory, then folds all 4 streams into output (and Table16 half-span).
+constant constexpr uint kDecodeMixThreads = HYPER_CONNECTION_MAXIMUM_STREAMS * 32;
+constant constexpr uint kDecodeMixStages = HYPER_CONNECTION_MAXIMUM_STREAMS * kStagedSimdgroupStage;
+
+template <class F, ushort Rows, bool WriteTable16>
+inline void gguf_decode_hyper_mix_impl(device bfloat *input, device uchar *w0, device uchar *w1, device uchar *meta,
+                                       device bfloat *output, device const bfloat *normalized, device bfloat *table,
+                                       device float *sums, constant GgufColumnParams &p, uint2 group, uint simd_lane,
+                                       uint simd_group, threadgroup half *stage, threadgroup half2 *tl) {
+  static_assert(HYPER_CONNECTION_MAXIMUM_STREAMS * Rows * GGUF_STAGED_COLUMNS <= kDecodeMixStages,
+                "decode hyper-mix gates fit in stages");
+  const uint hidden = p.out_stride / HYPER_CONNECTION_MAXIMUM_STREAMS;
+  const uint out_col0 = group.x * GGUF_STAGED_COLUMNS;
+  const uint stream = simd_group;
+  const uint origin = stream * hidden + out_col0;
+  const uint steps = p.input_size / GGUF_STAGED_STEP;
+  const uint tid = simd_group * 32u + simd_lane;
+  threadgroup half *my = stage + stream * kStagedSimdgroupStage;
+  auto acc = staged_accumulator<Rows, GGUF_STAGED_COLUMNS, GGUF_STAGED_STEP>(input, p.input_size, my);
+  gguf_zero(acc);
+  quant_pair_table<F>(tl, tid, kDecodeMixThreads);
+  staged_accumulate<F, Rows, GGUF_STAGED_COLUMNS, GGUF_STAGED_STEP>(input, w0, w1, meta, p.input_size, origin, my,
+                                                                    tl, simd_lane, 0, steps, 0, acc);
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  threadgroup bfloat *gates = reinterpret_cast<threadgroup bfloat *>(stage);
+  gguf_elements(acc, [&](uint row, uint col, float v) {
+    if (row < p.rows) gates[(stream * Rows + row) * GGUF_STAGED_COLUMNS + col] = bfloat(v);
+  });
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if constexpr (!WriteTable16) {
+    for (uint i = tid; i < p.rows * GGUF_STAGED_COLUMNS; i += kDecodeMixThreads) {
+      const uint row = i / GGUF_STAGED_COLUMNS, col = i % GGUF_STAGED_COLUMNS;
+      device const bfloat *norm_base = normalized + ulong(row) * p.out_stride + out_col0 + col;
+      float sum = 0.0f;
+#pragma unroll
+      for (uint s = 0; s < HYPER_CONNECTION_MAXIMUM_STREAMS; ++s)
+        sum = hyper_mix_accum(sum, float(norm_base[s * hidden]),
+                              float(gates[(s * Rows + row) * GGUF_STAGED_COLUMNS + col]));
+      output[ulong(row) * hidden + out_col0 + col] = hyper_mix_finish(sum);
+    }
+  } else {
+    const uint tiles = (p.rows + GGUF_TABLE16_ROWS - 1) / GGUF_TABLE16_ROWS;
+    const uint total_rows = tiles * GGUF_TABLE16_ROWS;
+    const uint half_sg = simd_group * 2u + (simd_lane >> 4);
+    const uint lane16 = simd_lane & 15u;
+    const uint col0 = 2u * lane16, col1 = col0 + 1u;
+    const uint span = group.x >> 1, half_idx = group.x & 1u;
+    for (uint row = half_sg; row < total_rows; row += 8u) {
+      bfloat a = bfloat(0.0f), b = bfloat(0.0f);
+      if (row < p.rows) {
+        device const bfloat *norm0 = normalized + ulong(row) * p.out_stride + out_col0 + col0;
+        device const bfloat *norm1 = norm0 + 1;
+        float sum0 = 0.0f, sum1 = 0.0f;
+#pragma unroll
+        for (uint s = 0; s < HYPER_CONNECTION_MAXIMUM_STREAMS; ++s) {
+          const uint g = (s * Rows + row) * GGUF_STAGED_COLUMNS + col0;
+          sum0 = hyper_mix_accum(sum0, float(norm0[s * hidden]), float(gates[g]));
+          sum1 = hyper_mix_accum(sum1, float(norm1[s * hidden]), float(gates[g + 1]));
+        }
+        a = hyper_mix_finish(sum0);
+        b = hyper_mix_finish(sum1);
+        output[ulong(row) * hidden + out_col0 + col0] = a;
+        output[ulong(row) * hidden + out_col0 + col1] = b;
+      }
+      const uint tile_idx = row / GGUF_TABLE16_ROWS;
+      const uint local_row = row % GGUF_TABLE16_ROWS;
+      device bfloat *tile_table = table + ulong(tile_idx) * GGUF_TABLE16_ROWS * hidden;
+      device float *tile_sums = sums + ulong(tile_idx) * table16_sums_per_tile(hidden);
+      gguf_sg::write_input_half32(tile_table, tile_sums, hidden, span, half_idx, local_row, lane16, a, b);
+    }
+  }
+}
+
+template <ushort Rows, bool WriteTable16>
+inline void gguf_decode_hyper_mix(device bfloat *input, device uchar *w0, device uchar *w1, device uchar *meta,
+                                  device bfloat *output, device const bfloat *normalized, device bfloat *table,
+                                  device float *sums, constant GgufColumnParams &p, uint2 group, uint simd_lane,
+                                  uint simd_group, threadgroup half *stage, threadgroup half2 *tl) {
+  fused_formats()(p.format, [&](auto f) {
+    typedef decltype(f) F;
+    gguf_decode_hyper_mix_impl<F, Rows, WriteTable16>(input, w0, w1, meta, output, normalized, table, sums, p, group,
+                                                      simd_lane, simd_group, stage, tl);
+  });
+}
+
+#define GGUF_DECODE_HYPER_MIX_KERNELS(R)                                                                         \
+  kernel void gguf_decode_u_m##R(device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]],             \
+                                 device uchar *w1 [[buffer(2)]], device uchar *meta [[buffer(3)]],               \
+                                 device bfloat *output [[buffer(4)]], device const bfloat *normalized [[buffer(5)]], \
+                                 constant GgufColumnParams &p [[buffer(6)]], uint2 group [[threadgroup_position_in_grid]], \
+                                 uint simd_lane [[thread_index_in_simdgroup]],                                   \
+                                 uint simd_group [[simdgroup_index_in_threadgroup]]) {                           \
+    threadgroup half2 tl[kQuantPairTableEntries];                                                                \
+    threadgroup half stage[kDecodeMixStages];                                                                    \
+    gguf_decode_hyper_mix<R, false>(input, w0, w1, meta, output, normalized, nullptr, nullptr, p, group,         \
+                                    simd_lane, simd_group, stage, tl);                                           \
+  }                                                                                                              \
+  kernel void gguf_decode_u_table16_m##R(                                                                        \
+      device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]], device uchar *w1 [[buffer(2)]],        \
+      device uchar *meta [[buffer(3)]], device bfloat *output [[buffer(4)]],                                     \
+      device const bfloat *normalized [[buffer(5)]], device bfloat *table [[buffer(6)]],                         \
+      device float *sums [[buffer(7)]], constant GgufColumnParams &p [[buffer(8)]],                              \
+      uint2 group [[threadgroup_position_in_grid]], uint simd_lane [[thread_index_in_simdgroup]],                \
+      uint simd_group [[simdgroup_index_in_threadgroup]]) {                                                      \
+    threadgroup half2 tl[kQuantPairTableEntries];                                                                \
+    threadgroup half stage[kDecodeMixStages];                                                                    \
+    gguf_decode_hyper_mix<R, true>(input, w0, w1, meta, output, normalized, table, sums, p, group, simd_lane,    \
+                                   simd_group, stage, tl);                                                       \
+  }
+// Format-specialized non-codebook kernels keep total threadgroup memory to exact 16 KiB (no pair table),
+// doubling Apple GPU residency from 1 TG/core to 2 TGs/core.
+#define GGUF_DECODE_HYPER_MIX_FMT_ROWS(F, f, R)                                                                  \
+  kernel void gguf_decode_##f##_u_m##R(                                                                          \
+      device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]], device uchar *w1 [[buffer(2)]],        \
+      device uchar *meta [[buffer(3)]], device bfloat *output [[buffer(4)]],                                     \
+      device const bfloat *normalized [[buffer(5)]], constant GgufColumnParams &p [[buffer(6)]],                 \
+      uint2 group [[threadgroup_position_in_grid]], uint simd_lane [[thread_index_in_simdgroup]],                \
+      uint simd_group [[simdgroup_index_in_threadgroup]]) {                                                      \
+    static_assert(F::Kind != QuantCodebook, "zero-tl hyper-mix specialization requires non-codebook format");    \
+    threadgroup half stage[kDecodeMixStages];                                                                    \
+    gguf_decode_hyper_mix_impl<F, R, false>(input, w0, w1, meta, output, normalized, nullptr, nullptr, p, group, \
+                                            simd_lane, simd_group, stage,                                        \
+                                            reinterpret_cast<threadgroup half2 *>(stage));                       \
+  }                                                                                                              \
+  kernel void gguf_decode_##f##_u_table16_m##R(                                                                  \
+      device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]], device uchar *w1 [[buffer(2)]],        \
+      device uchar *meta [[buffer(3)]], device bfloat *output [[buffer(4)]],                                     \
+      device const bfloat *normalized [[buffer(5)]], device bfloat *table [[buffer(6)]],                         \
+      device float *sums [[buffer(7)]], constant GgufColumnParams &p [[buffer(8)]],                              \
+      uint2 group [[threadgroup_position_in_grid]], uint simd_lane [[thread_index_in_simdgroup]],                \
+      uint simd_group [[simdgroup_index_in_threadgroup]]) {                                                      \
+    static_assert(F::Kind != QuantCodebook, "zero-tl hyper-mix specialization requires non-codebook format");    \
+    threadgroup half stage[kDecodeMixStages];                                                                    \
+    gguf_decode_hyper_mix_impl<F, R, true>(input, w0, w1, meta, output, normalized, table, sums, p, group,       \
+                                           simd_lane, simd_group, stage,                                         \
+                                           reinterpret_cast<threadgroup half2 *>(stage));                        \
+  }
+#define GGUF_DECODE_HYPER_MIX_FMT(F, f)                                                                          \
+  GGUF_DECODE_HYPER_MIX_FMT_ROWS(F, f, 8) GGUF_DECODE_HYPER_MIX_FMT_ROWS(F, f, 16)                               \
+  GGUF_DECODE_HYPER_MIX_FMT_ROWS(F, f, 32)
+GGUF_DECODE_HYPER_MIX_KERNELS(8)
+GGUF_DECODE_HYPER_MIX_KERNELS(16)
+GGUF_DECODE_HYPER_MIX_KERNELS(32)
+GGUF_DECODE_HYPER_MIX_FMT(FmtAF4G64, af4g64)
+GGUF_DECODE_HYPER_MIX_FMT(FmtAF5G64, af5g64)
+GGUF_DECODE_HYPER_MIX_FMT(FmtAF6G64, af6g64)
+GGUF_DECODE_HYPER_MIX_FMT(FmtAF8G64, af8g64)
+#undef GGUF_DECODE_HYPER_MIX_FMT
+#undef GGUF_DECODE_HYPER_MIX_FMT_ROWS
+#undef GGUF_DECODE_HYPER_MIX_KERNELS
+
 // Gate/up in one dispatch, where gate and up share their format (ops::Linear, LinearConfig::oneGateUpPass): grid
 // (32-column tiles, K partitions), threadgroups of one simdgroup that stages the gate's and the up's same 32 columns
 // (gguf_staged_pair_steps), so the per-step latency of a tile's chain serves both tensors. Its simdgroup holds both
@@ -317,10 +473,21 @@ GGUF_DECODE_FUSED(8) GGUF_DECODE_FUSED(16) GGUF_DECODE_FUSED(32) GGUF_DECODE_FUS
 #define GGUF_PREFILL_THREAD                                                                                        \
   uint2 group [[threadgroup_position_in_grid]], uint simd_lane [[thread_index_in_simdgroup]],                      \
       uint simd_group [[simdgroup_index_in_threadgroup]]
+template <bool Codebook> struct PrefillStorage;
+template <> struct PrefillStorage<false> {
+  half stage[kPrefillStages];
+  threadgroup half2 *table() threadgroup { return reinterpret_cast<threadgroup half2 *>(stage); }
+};
+template <> struct PrefillStorage<true> {
+  half2 tl[kQuantPairTableEntries];
+  half stage[kPrefillStages];
+  threadgroup half2 *table() threadgroup { return tl; }
+};
 #define GGUF_PREFILL_TABLES(F)                                                                                     \
-  threadgroup half2 tl[F::Kind == QuantCodebook ? kQuantPairTableEntries : 1];                                     \
-  quant_pair_table<F>(tl, simd_group * 32 + simd_lane, GGUF_PREFILL_THREADS);                                      \
-  threadgroup half stage[kPrefillStages]
+  threadgroup PrefillStorage<F::Kind == QuantCodebook> _storage;                                                   \
+  threadgroup half2 *tl = _storage.table();                                                                        \
+  threadgroup half *stage = _storage.stage;                                                                        \
+  quant_pair_table<F>(tl, simd_group * 32 + simd_lane, GGUF_PREFILL_THREADS)
 // The plain kernel takes up to three segments of its format (GgufPrefillSegmentsParams), so the segments of a fused
 // projection that share a format run as one dispatch, grid.y over their column tiles in segment order. A row tile's
 // input and output rows are offset past the first tile alone, as gguf_decode's row groups are (#807, #844): with the
@@ -409,6 +576,73 @@ kernel void gguf_prefill_u(device bfloat *input [[buffer(0)]], device uchar *w0 
                               p.out_stride, group.y * kMixColumns, rows, stage, tl, simd_lane, simd_group);
   });
 }
+
+// Prefill hyper-connection down projection fused with EpHyperLow (silu(v / streams)),
+// compiled for runtime formats plus zero-tl exact-16 KiB affine specializations.
+kernel void gguf_prefill_l(device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]],
+                           device uchar *w1 [[buffer(2)]], device uchar *meta [[buffer(3)]],
+                           device bfloat *output [[buffer(4)]], constant GgufColumnParams &p [[buffer(5)]],
+                           GGUF_PREFILL_THREAD) {
+  threadgroup half2 tl[kQuantPairTableEntries];
+  threadgroup half stage[kPrefillStages];
+  const uint first = group.x * GGUF_PREFILL_ROWS, rows = p.rows > first ? p.rows - first : 0;
+  fused_formats()(p.format, [&](auto f) {
+    typedef decltype(f) F;
+    quant_pair_table<F>(tl, simd_group * 32 + simd_lane, GGUF_PREFILL_THREADS);
+    gguf_prefill_tile<F, GGUF_PREFILL_SIMDGROUP_ROWS, GGUF_PREFILL_SIMDGROUPS, GGUF_TILE_COLUMNS, GGUF_PREFILL_STEP,
+                      EpHyperLow>(input + ulong(first) * p.input_size, w0, w1, meta,
+                                  output + ulong(first) * p.out_stride, p.input_size, group.y * GGUF_TILE_COLUMNS, rows,
+                                  stage, tl, simd_lane, simd_group, p.out_stride, p.out_offset);
+  });
+}
+kernel void gguf_prefill_l_n32(device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]],
+                               device uchar *w1 [[buffer(2)]], device uchar *meta [[buffer(3)]],
+                               device bfloat *output [[buffer(4)]], constant GgufColumnParams &p [[buffer(5)]],
+                               GGUF_PREFILL_THREAD) {
+  threadgroup half2 tl[kQuantPairTableEntries];
+  threadgroup half stage[kPrefillStages];
+  const uint first = group.x * GGUF_PREFILL_ROWS, rows = p.rows > first ? p.rows - first : 0;
+  fused_formats()(p.format, [&](auto f) {
+    typedef decltype(f) F;
+    quant_pair_table<F>(tl, simd_group * 32 + simd_lane, GGUF_PREFILL_THREADS);
+    gguf_prefill_tile<F, GGUF_PREFILL_SIMDGROUP_ROWS, GGUF_PREFILL_SIMDGROUPS, GGUF_PREFILL_NARROW_COLUMNS,
+                      GGUF_PREFILL_NARROW_STEP, EpHyperLow>(
+        input + ulong(first) * p.input_size, w0, w1, meta, output + ulong(first) * p.out_stride, p.input_size,
+        group.y * GGUF_PREFILL_NARROW_COLUMNS, rows, stage, tl, simd_lane, simd_group, p.out_stride, p.out_offset);
+  });
+}
+#define GGUF_PREFILL_HYPER_LOW_FMT(F, f)                                                                         \
+  kernel void gguf_prefill_##f##_l(device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]],           \
+                                   device uchar *w1 [[buffer(2)]], device uchar *meta [[buffer(3)]],             \
+                                   device bfloat *output [[buffer(4)]],                                          \
+                                   constant GgufColumnParams &p [[buffer(5)]], GGUF_PREFILL_THREAD) {            \
+    static_assert(F::Kind != QuantCodebook, "zero-tl hyper-low specialization requires non-codebook format");    \
+    threadgroup half stage[kPrefillStages];                                                                      \
+    const uint first = group.x * GGUF_PREFILL_ROWS, rows = p.rows > first ? p.rows - first : 0;                  \
+    gguf_prefill_tile<F, GGUF_PREFILL_SIMDGROUP_ROWS, GGUF_PREFILL_SIMDGROUPS, GGUF_TILE_COLUMNS,                \
+                      GGUF_PREFILL_STEP, EpHyperLow>(                                                            \
+        input + ulong(first) * p.input_size, w0, w1, meta, output + ulong(first) * p.out_stride, p.input_size,   \
+        group.y * GGUF_TILE_COLUMNS, rows, stage, reinterpret_cast<threadgroup half2 *>(stage), simd_lane,       \
+        simd_group, p.out_stride, p.out_offset);                                                                 \
+  }                                                                                                              \
+  kernel void gguf_prefill_##f##_l_n32(device bfloat *input [[buffer(0)]], device uchar *w0 [[buffer(1)]],       \
+                                       device uchar *w1 [[buffer(2)]], device uchar *meta [[buffer(3)]],         \
+                                       device bfloat *output [[buffer(4)]],                                      \
+                                       constant GgufColumnParams &p [[buffer(5)]], GGUF_PREFILL_THREAD) {        \
+    static_assert(F::Kind != QuantCodebook, "zero-tl hyper-low specialization requires non-codebook format");    \
+    threadgroup half stage[kPrefillStages];                                                                      \
+    const uint first = group.x * GGUF_PREFILL_ROWS, rows = p.rows > first ? p.rows - first : 0;                  \
+    gguf_prefill_tile<F, GGUF_PREFILL_SIMDGROUP_ROWS, GGUF_PREFILL_SIMDGROUPS, GGUF_PREFILL_NARROW_COLUMNS,      \
+                      GGUF_PREFILL_NARROW_STEP, EpHyperLow>(                                                     \
+        input + ulong(first) * p.input_size, w0, w1, meta, output + ulong(first) * p.out_stride, p.input_size,   \
+        group.y * GGUF_PREFILL_NARROW_COLUMNS, rows, stage, reinterpret_cast<threadgroup half2 *>(stage),        \
+        simd_lane, simd_group, p.out_stride, p.out_offset);                                                      \
+  }
+GGUF_PREFILL_HYPER_LOW_FMT(FmtAF4G64, af4g64)
+GGUF_PREFILL_HYPER_LOW_FMT(FmtAF5G64, af5g64)
+GGUF_PREFILL_HYPER_LOW_FMT(FmtAF6G64, af6g64)
+GGUF_PREFILL_HYPER_LOW_FMT(FmtAF8G64, af8g64)
+#undef GGUF_PREFILL_HYPER_LOW_FMT
 
 // The dense instances (ops::DenseLinear), of a vision image's quantized format, Q8_0: each sum through the dense
 // epilogue (kernels/common/dense_epilogue.h) with the output's bias, and LayerScale for the scaled residual (buffer

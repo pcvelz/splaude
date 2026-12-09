@@ -180,38 +180,10 @@ void addExperts(metal::CommandGraph &graph, const MoeBuffers &buffers, const Blo
   const BlockExpertProjection gate = sharedOf(weights.gate), up = sharedOf(weights.up), down = sharedOf(weights.down);
   // One pair table where gate and up share their formats, one each otherwise.
   const bool mixed = gate.routed.formatId != up.routed.formatId || gate.shared.formatId != up.shared.formatId;
+  // Apple9 (narrowRows == 8) uses 8-row MMA fragments, so 24-row matmuls trim 25% ALU for 17-24 live rows on M32 tiles.
+  const std::string row24 = (plan.tileRows() == 32 && plan.configuration().narrowRows == 8) ? "_r24" : "";
   const std::string activation(compiledRouting(shape).activationSuffix);
-  const MoeGgufGateUpParams gateUpParams{hidden, intermediate, shape.experts, gate.routed.formatId,
-                                         gate.shared.formatId, up.routed.formatId, up.shared.formatId,
-                                         floorSlots, chunkSlots, range, plan.narrow() ? plan.rows() : 0,
-                                         shape.routesPerToken()};
-  const MoeGgufExpertParams downParams{intermediate, hidden, shape.experts, down.routed.formatId,
-                                       down.shared.formatId, floorSlots, chunkSlots, range};
-  const std::array<uint32_t, 4> gateUpFormats =
-      passFormats<4>({gate.routed.formatId, gate.shared.formatId, up.routed.formatId, up.shared.formatId});
-  const std::array<uint32_t, 2> downFormats = passFormats<2>({down.routed.formatId, down.shared.formatId});
-  // The chained passes: their grid the gate/up and down column tiles of every live tile, their counters past the
-  // tile count, which the grouping zeroed where it chains (groupParams), their formats the gate/up pass's then the
-  // down pass's.
-  if (group.chained && range == MOE_TILES_ALL) {
-    std::array<uint32_t, 6> formats{};
-    std::copy(gateUpFormats.begin(), gateUpFormats.end(), formats.begin());
-    std::copy(downFormats.begin(), downFormats.end(), formats.begin() + 4);
-    graph.add(kernel(gateUpPartitions) + (mixed ? "_chained_mixed" : "_chained") + slices + activation,
-              {plan.narrow() ? buffers.input : scratch.groupedInput, scratch.tileDescriptors, scratch.tileCount,
-               gate.shared.plane0, gate.shared.plane1Slot(), gate.shared.meta,
-               up.shared.plane0, up.shared.plane1Slot(), up.shared.meta,
-               scratch.expertIntermediate, slots, weights.expertScales, scratch.groupedRoutes,
-               down.shared.plane0, down.shared.plane1Slot(), down.shared.meta, scratch.expertOutput},
-              MoeGgufChainedParams{gateUpParams, downParams, MOE_CHAINED_POLLS},
-              {(group.gate_up_columns + group.down_columns) * tiles, 1, 1},
-              metal::IndirectGrid{scratch.tileCount, offsetof(MoeTileCount, chained_grid)},
-              {GGUF_STAGED_THREADS * gateUpPartitions, 1, 1});
-    graph.specialize(formats);
-    graph.addresses(weights.chunks.planes());
-    return;
-  }
-  graph.add(kernel(gateUpPartitions) + (mixed ? "_gate_up_mixed" : "_gate_up") + slices + activation,
+  graph.add(kernel(gateUpPartitions) + (mixed ? "_gate_up_mixed" : "_gate_up") + slices + activation + row24,
             {plan.narrow() ? buffers.input : scratch.groupedInput, scratch.tileDescriptors, scratch.tileCount,
              gate.shared.plane0, gate.shared.plane1Slot(), gate.shared.meta,
              up.shared.plane0, up.shared.plane1Slot(), up.shared.meta,
@@ -221,7 +193,7 @@ void addExperts(metal::CommandGraph &graph, const MoeBuffers &buffers, const Blo
   graph.specialize(gateUpFormats);
   graph.addresses(weights.chunks.planes());
   // Down, projection 2 of the routed experts, which it reaches in the chunks.
-  graph.add(kernel(downPartitions) + "_down" + slices,
+  graph.add(kernel(downPartitions) + "_down" + slices + row24,
             {scratch.expertIntermediate, scratch.tileDescriptors, scratch.tileCount, down.shared.plane0,
              down.shared.plane1Slot(), down.shared.meta, scratch.expertOutput, slots, weights.expertScales},
             downParams, {group.down_columns, tiles, 1}, downGrid, {GGUF_STAGED_THREADS * downPartitions, 1, 1});

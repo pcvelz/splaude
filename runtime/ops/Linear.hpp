@@ -457,7 +457,12 @@ public:
   // HYPER_CONNECTION_MAXIMUM_STREAMS streams of whole 64-column tiles. The
   // policy plans a HyperMix workload as it plans the plain one, so its gate
   // sums and stream average match the two dispatches bit for bit.
-  [[nodiscard]] static bool takesHyperMix(const LinearPlan &plan, const Projection &projection) noexcept;
+  [[nodiscard]] static bool takesHyperMix(const LinearPlan &plan, const Projection &projection,
+                                          LinearInput nextInput = LinearInput::Plain) noexcept;
+  // Fused staged-tile hyper-connection up projection + stream mix (plus optional Table16 prep).
+  PreparedInput addHyperMix(metal::CommandGraph &graph, LinearBuffers buffers,
+                            const Projection &projection, const LinearPlan &plan,
+                            LinearInput nextInput = LinearInput::Plain) const;
   // Returns what the scratch table describes after the dispatch. For an
   // updated projection, lora_tile adds B(Ax) to the base plan's FP32 sums
   // before applying the epilogue and rounding once.

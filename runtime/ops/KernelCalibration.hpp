@@ -504,6 +504,7 @@ inline constexpr ProjectionCalibration kApple9Projection{
     .prefillInt8 = false,
     .matrixSplits = kMatrixLaw,
     .matrixStage = true,
+    .narrowPrefillWaves = 2,
 };
 // Apple9 GPUs of more than kApple9ProGpuCores cores run a plain prefill
 // dispatch of fewer than two threadgroups a core on the narrow tile
@@ -551,6 +552,7 @@ inline constexpr ProjectionCalibration kApple10Projection{
     // (16-core M5 Pro, measured).
     .prefillInt8 = true,
     .matrixSplits = kMatrixLaw,
+    .narrowPrefillWaves = 2,
 };
 
 // From 32 cores (the 32-core M5 Max) the staged tile's first wave of a unit of

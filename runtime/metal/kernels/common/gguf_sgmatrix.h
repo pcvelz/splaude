@@ -56,6 +56,24 @@ inline void write_input(device bfloat *table, device float *sums, uint width, ui
   if ((lane & 15) == 0) sums[table16_sums32_offset(width) + (span * (GGUF_TABLE16_SPAN_SUMS / kRows) + lane / 16) * kRows + row] = s32;
 }
 
+// One 16-lane half-simdgroup writes one 32-element half (`half_idx` in {0, 1}) of a
+// 64-element span of one row; `lane16` in 0..15 holds elements 2*lane, 2*lane+1 where
+// lane = half_idx * 16 + lane16. All shuffles stay strictly within the 16-lane half.
+inline void write_input_half32(device bfloat *table, device float *sums, uint width, uint span,
+                               uint half_idx, uint row, uint lane16, bfloat a, bfloat b) {
+  const uint lane = half_idx * 16u + lane16;
+  const uint2 l = klogical(2 * lane);
+  table[span * GGUF_TABLE16_SPAN_VALUES + xt_offset(l.x, l.y, row)] = a;
+  table[span * GGUF_TABLE16_SPAN_VALUES + xt_offset(l.x, l.y + 1, row)] = b;
+  float s = float(a) + float(b);
+  s += simd_shuffle_xor(s, 1u);
+  s += simd_shuffle_xor(s, 2u);
+  s += simd_shuffle_xor(s, 4u);
+  if ((lane16 & 7) == 0) sums[(span * (GGUF_TABLE16_SPAN_SEEDS / kRows) + lane / 8) * kRows + row] = -float(kZeroPointOffset) * s;
+  const float s32 = s + simd_shuffle_xor(s, 8u);
+  if (lane16 == 0) sums[table16_sums32_offset(width) + (span * (GGUF_TABLE16_SPAN_SUMS / kRows) + half_idx) * kRows + row] = s32;
+}
+
 struct Table16 {
   static ulong sums_per_tile(uint width) { return table16_sums_per_tile(width); }
   static void write(device bfloat *table, device float *sums, uint width, uint span, uint row,
