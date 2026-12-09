@@ -141,16 +141,26 @@ inline void project_hyper_mix(device const bfloat *input, Planes planes, device 
             });
             threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma unroll
-            for (uint o = 0; o < kOutputs; ++o) {
-              const uint index = tid + o * GGUF_COLUMN_THREADS, row = index / GGUF_COLUMN_COLUMNS,
-                         col = index % GGUF_COLUMN_COLUMNS;
-              if (row >= live) continue;
-              float total = 0.0f;
-              for (uint s = 0; s < GGUF_COLUMN_SPLITS; ++s) total += shared.parts[s][row][col];
-              const ulong norm_at = ulong(row0 + row) * p.out_stride + stream_col0 + col;
-              mix_sum[o] = hyper_mix_accum(mix_sum[o], float(normalized[norm_at]), float(bfloat(total)));
-            }
-          });
+        for (uint o = 0; o < kOutputs; ++o) {
+          const uint index = tid + o * GGUF_COLUMN_THREADS, row = index / GGUF_COLUMN_COLUMNS,
+                     col = index % GGUF_COLUMN_COLUMNS;
+          if (row >= live) continue;
+          float total = 0.0f;
+          for (uint s = 0; s < GGUF_COLUMN_SPLITS; ++s) total += shared.parts[s][row][col];
+          const ulong norm_at = ulong(row0 + row) * p.out_stride + stream_col0 + col;
+          mix_sum[o] = hyper_mix_accum(mix_sum[o], float(normalized[norm_at]), float(bfloat(total)));
+        }
+        if (kMatrixStage) threadgroup_barrier(mem_flags::mem_threadgroup);
+      };
+      if (!kMatrixStage) {
+        matrix_sums<F, 1>(input + ulong(row0) * K, K, planes.w0, planes.w1, planes.meta, stream_col0, sg, groups,
+                          GGUF_COLUMN_SPLITS, shared.table, ushort(lane), fold);
+      } else {
+        threadgroup half *sg_stage = reinterpret_cast<threadgroup half *>(&shared.parts[sg][0][0]);
+        matrix_sums_stage<F, kMatrixFragmentRows, 1>(input + ulong(row0) * K, K, planes.w0, planes.w1, planes.meta,
+                                                     stream_col0, sg, groups, GGUF_COLUMN_SPLITS, sg_stage,
+                                                     shared.table, ushort(lane), fold);
+      }
     }
   });
 #pragma unroll
