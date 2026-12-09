@@ -108,3 +108,80 @@ inline void matrix_sums(device const bfloat *x, uint input_size, device uchar *w
     });
   });
 }
+
+// Apple9 matrix tile: each lane decodes one column of 32 inputs via dequant32_chunks into the simdgroup's
+// private 32x32 half stage (aliased onto Shared::parts[sg], zero extra TG memory, simdgroup_barrier only)
+// and runs matmul2d(FragRows, 32, 32) directly on device bfloat inputs. Uses get_multidimensional_index so
+// it works identically regardless of cooperative_tensor lane layout.
+template <class F, ushort FragRows, ushort Fragments, class Fold>
+inline void matrix_sums_stage(device const bfloat *x, uint input_size, device uchar *w0, device uchar *w1,
+                              device uchar *meta, uint column0, uint g_begin, uint g_end, uint stride,
+                              threadgroup half *stage, threadgroup half2 *tl, ushort lane, Fold fold) {
+  constexpr auto descriptor = matmul2d_descriptor(FragRows, GGUF_COLUMN_COLUMNS, 32, false, true, false,
+                                                  matmul2d_descriptor::mode::multiply_accumulate);
+  matmul2d<descriptor, execution_simdgroup> op;
+  device bfloat *rows = const_cast<device bfloat *>(x);
+  const array<int, 2> strides{1, int(input_size)};
+  const auto step = [&](uint input, ushort fi) __attribute__((always_inline)) {
+    return tensor(rows + input + ulong(fi) * FragRows * input_size, extents<int, 32, FragRows>(), strides);
+  };
+  tensor<threadgroup half, dextents<int, 2>, tensor_inline> bt(stage, dextents<int, 2>{32, GGUF_COLUMN_COLUMNS},
+                                                               array<int, 2>{1, 32});
+  auto bslice = bt.slice<32, GGUF_COLUMN_COLUMNS>(0, 0);
+  auto slice = step(0, 0);
+  auto s0 = op.template get_destination_cooperative_tensor<decltype(slice), decltype(bslice), float>();
+  auto s1 = op.template get_destination_cooperative_tensor<decltype(slice), decltype(bslice), float>();
+  auto s2 = op.template get_destination_cooperative_tensor<decltype(slice), decltype(bslice), float>();
+  auto s3 = op.template get_destination_cooperative_tensor<decltype(slice), decltype(bslice), float>();
+  const auto each = [&](auto fn) __attribute__((always_inline)) {
+    fn(ushort(0), s0);
+    if constexpr (Fragments > 1) fn(ushort(1), s1);
+    if constexpr (Fragments > 2) fn(ushort(2), s2);
+    if constexpr (Fragments > 3) fn(ushort(3), s3);
+  };
+  each([&](ushort, thread auto &sums) __attribute__((always_inline)) {
+#pragma unroll
+    for (ushort e = 0; e < sums.get_capacity(); ++e) sums[e] = 0.0f;
+  });
+  const uint column = column0 + lane;
+  const uint groups = input_size / 32, units = groups / F::MetaGroups;
+  const uint plane_tile = column / QUANT_TILE_ROWS, plane_row = column % QUANT_TILE_ROWS;
+  device uchar *tw0 = w0 + (ulong(plane_tile) * groups * QUANT_TILE_ROWS + plane_row) * F::P0;
+  device uchar *tw1 = w1 + (ulong(plane_tile) * groups * QUANT_TILE_ROWS + plane_row) * F::P1;
+  device uchar *tmeta = meta + (ulong(plane_tile) * units * QUANT_TILE_ROWS + plane_row) * F::MetaBytes;
+  threadgroup half4 *my_row = reinterpret_cast<threadgroup half4 *>(stage + ulong(lane) * 32);
+  if (g_begin < g_end) {
+    typename F::Payload w =
+        F::load(tw0 + ulong(g_begin) * QUANT_TILE_ROWS * F::P0, tw1 + ulong(g_begin) * QUANT_TILE_ROWS * F::P1);
+    typename F::Meta m = F::loadMeta(tmeta + ulong(g_begin / F::MetaGroups) * QUANT_TILE_ROWS * F::MetaBytes);
+    for (uint g = g_begin; g < g_end; g += stride) {
+      dequant32_chunks<F>(w, m, ushort(g % F::MetaGroups), tl,
+                          [&](ushort c, half4 lo, half4 hi) __attribute__((always_inline)) {
+                            my_row[c] = lo;
+                            my_row[4 + c] = hi;
+                          });
+      if (g + stride < g_end) {
+        const uint gn = g + stride;
+        w = F::load(tw0 + ulong(gn) * QUANT_TILE_ROWS * F::P0, tw1 + ulong(gn) * QUANT_TILE_ROWS * F::P1);
+        if (gn / F::MetaGroups != g / F::MetaGroups)
+          m = F::loadMeta(tmeta + ulong(gn / F::MetaGroups) * QUANT_TILE_ROWS * F::MetaBytes);
+      }
+      simdgroup_barrier(mem_flags::mem_threadgroup);
+      each([&](ushort fi, thread auto &sums) __attribute__((always_inline)) {
+        auto a = step(g * 32, fi);
+        op.run(a, bslice, sums);
+      });
+      simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+  }
+  each([&](ushort fi, thread auto &sums) __attribute__((always_inline)) {
+    fold(fi, [&](auto write) __attribute__((always_inline)) {
+#pragma unroll
+      for (ushort e = 0; e < sums.get_capacity(); ++e) {
+        if (!sums.is_valid_element(e)) continue;
+        const auto index = sums.get_multidimensional_index(e);
+        write(uint(index[1]), uint(index[0]), float(sums[e]));
+      }
+    });
+  });
+}

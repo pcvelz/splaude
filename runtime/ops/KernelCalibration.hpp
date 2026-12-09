@@ -146,6 +146,8 @@ struct ProjectionCalibration final {
   // threadgroups than this many per core runs the narrow prefill tile
   // (prefillColumns); 0 never.
   uint32_t narrowPrefillWaves = 0;
+  // Apple9 uses the simdgroup-staged matrix tile (gguf_matrix_* with kMatrixStageFC=1 and _m8 for <=8 rows).
+  bool matrixStage = false;
   // Most live rows the column tile (GgufColumn) runs on this family (up to
   // GGUF_COLUMN_LINEAR_MAX_ROWS); Apple9 Pro runs 3-row column tiles where the
   // 8-row register tile pays Table16 prep and loses fused HyperLow.
@@ -499,6 +501,8 @@ inline constexpr ProjectionCalibration kApple9Projection{
     .decodeInt8FromRows = kNever,
     .prefillDecodeTileRows = kApple9PrefillDecodeTileRows,
     .prefillInt8 = false,
+    .matrixSplits = kMatrixLaw,
+    .matrixStage = true,
 };
 // Apple9 GPUs of more than kApple9ProGpuCores cores run a plain prefill
 // dispatch of fewer than two threadgroups a core on the narrow tile

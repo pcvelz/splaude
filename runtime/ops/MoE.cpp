@@ -428,11 +428,12 @@ void MoE::addExpertOutputs(metal::CommandGraph &graph, const MoeBuffers &buffers
   }
 }
 
+// Then the combine, unless the caller defers it into a fused consumer.
 void MoE::addRouted(metal::CommandGraph &graph, const MoeBuffers &buffers,
                     const BlockMoeWeights &weights, const MoePlan &plan,
-                    const MoeCombineConvolution *convolution) {
+                    const MoeCombineConvolution *convolution, bool skipCombine) {
   addExpertOutputs(graph, buffers, weights, plan);
-  addCombine(graph, buffers, plan, convolution);
+  if (!skipCombine) addCombine(graph, buffers, plan, convolution);
 }
 
 void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &combine,

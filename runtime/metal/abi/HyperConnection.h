@@ -56,6 +56,17 @@ struct HyperConnectionParams {
 static_assert(sizeof(HyperConnectionParams) == 20,
               "hyper-connection parameters are 20 bytes on both sides");
 
+// Fused MoE combine + hyper-connection combine-norm (zero residual): reads
+// expert outputs, route rows, and routing weights directly into threadgroup
+// memory instead of running a separate moe_combine dispatch through h.branch.
+struct HyperMoeCombineParams {
+  HyperConnectionParams hyper;
+  uint32_t routes_per_row;
+};
+
+static_assert(sizeof(HyperMoeCombineParams) == 24,
+              "hyper-connection MoE combine parameters are 24 bytes on both sides");
+
 // The mean of each of `rows` rows of `streams` streams of `hidden` fp32
 // values (hyper_connection_stream_mean), written as bf16 at column `column`
 // of row `row` + r of rows of `stride` values.

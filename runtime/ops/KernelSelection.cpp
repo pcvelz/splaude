@@ -216,7 +216,7 @@ LinearConfig stagedProjection(const KernelCalibration &calibration, StepKind ste
   const uint32_t tiles = tableTiles(w.rows);
   const bool gateUp = w.epilogue == LinearEpilogue::GateUp,
              onePass = gateUp && unit.oneFormat && cores >= p.onePassFromCores && w.rows <= kMaximumPairRows;
-  if (unit.registerTakes &&
+  if (unit.registerTakes && !(p.matrixStage && k <= 512) &&
       registers(p.decodeRegister, unit.formatClass, tiles, (onePass ? 2 : 1) * uint64_t{n / GGUF_TILE_COLUMNS},
                 cores))
     return {.tile = LinearTile::GgufRegister,
@@ -264,7 +264,8 @@ LinearConfig bf16Projection(const KernelCalibration &calibration, StepKind step,
   // A unit the int8 decode tiles take (rotated PQ2_0) keeps the staged and
   // register tiles, which host those tiles, in either activations: the matrix
   // tile runs bf16 activations alone, unmeasured against them.
-  if (p.matrixSplits && k / 32 >= GGUF_COLUMN_SPLITS && !unit.decodeInt8Takes)
+  const bool matrixShape = !p.matrixStage || w.epilogue == LinearEpilogue::HyperLow || (n <= 512 && k >= 1024);
+  if (p.matrixSplits && k / 32 >= GGUF_COLUMN_SPLITS && !unit.decodeInt8Takes && matrixShape)
     return {.tile = LinearTile::GgufMatrix,
             .splits = matrixSplits(*p.matrixSplits, n, k, unit.weightBits16, calibration.memoryBytesPerSecond)};
   return stagedProjection(calibration, step, w, unit, pairTensors);
@@ -404,7 +405,8 @@ std::vector<LinearConfig> decodeConfigurations(const KernelCalibration &calibrat
         matrixSplits(*p.matrixSplits, n, k, kLeastWeightBits16, calibration.memoryBytesPerSecond);
     return configurations;
   }
-  if (registers(p.decodeRegister, FormatClass::FourBitsOrMore, tableTiles(w.rows), n / GGUF_TILE_COLUMNS, cores))
+  if (!(p.matrixStage && k <= 512) &&
+      registers(p.decodeRegister, FormatClass::FourBitsOrMore, tableTiles(w.rows), n / GGUF_TILE_COLUMNS, cores))
     configurations.push_back(staged(p, n, k, w.rows, 0, cores, Passes::Two));
   if (w.epilogue == LinearEpilogue::GateUp && cores >= p.onePassFromCores && w.rows <= kMaximumPairRows)
     configurations.push_back(staged(p, n, k, w.rows, 0, cores, Passes::One));

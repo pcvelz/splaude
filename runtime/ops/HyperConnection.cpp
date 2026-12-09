@@ -61,18 +61,38 @@ void HyperConnection::addInit(metal::CommandGraph &graph, metal::MetalBuffer emb
 void HyperConnection::addNorm(metal::CommandGraph &graph, metal::MetalBuffer streams, const NormWeights &norm,
                               metal::MetalBuffer inject, metal::MetalBuffer normalized, metal::MetalBuffer weights,
                               HyperShape shape, uint32_t rows, metal::MetalBuffer branch,
-                              const HyperNormScratch &scratch, uint32_t groupRows) {
+                              const HyperNormScratch &scratch, uint32_t groupRows,
+                              const HyperMoeCombine *moeCombine) {
   requireShape(shape);
   if (shape.streams != HYPER_CONNECTION_MAXIMUM_STREAMS || !hyper_connection_norm_compiled(shape.hidden))
     throw std::invalid_argument("no hyper-connection norm kernel for the shape");
   if (!norm.float32) throw std::invalid_argument("the hyper-connection norm is not F32");
-  const bool injects = static_cast<bool>(inject), combines = static_cast<bool>(branch);
+  const bool injects = static_cast<bool>(inject), combines = static_cast<bool>(branch) || moeCombine != nullptr;
   requireBytes(streams, streamBytes(shape, rows), "hyper-connection streams");
   requireBytes(norm.buffer, norm.bytes(shape.width()), "hyper-connection norm");
   requireBytes(normalized, bfloat16Bytes(rows, shape.width()), "hyper-connection normalized");
   if (injects)
     requireBytes(inject, uint64_t{shape.streams} * shape.width() * sizeof(float), "hyper-connection injection");
   if (injects || combines) requireBytes(weights, weightBytes(shape, rows), "hyper-connection weight");
+  const bool quarters = injects && rows <= HYPER_CONNECTION_NORM_QUARTER_ROWS;
+  if (moeCombine) {
+    const uint64_t routes = uint64_t{rows} * moeCombine->routesPerRow;
+    requireBytes(moeCombine->routeRows, routes * sizeof(uint32_t), "hyper-connection MoE route rows");
+    requireBytes(moeCombine->routingWeights, routes * sizeof(float), "hyper-connection MoE routing weights");
+    std::vector<metal::MetalBuffer> bindings{std::move(streams),
+                                             norm.buffer,
+                                             injects ? inject : norm.buffer,
+                                             std::move(normalized),
+                                             weights,
+                                             moeCombine->expertOutput,
+                                             moeCombine->routeRows,
+                                             moeCombine->routingWeights};
+    const std::string kernel = std::string("hyper_connection_moe_combine_norm_") +
+                               (quarters ? "quarters_" : "loaded_") + std::to_string(shape.hidden);
+    graph.add(kernel, std::move(bindings), HyperMoeCombineParams{hyperParams(shape, rows, injects), moeCombine->routesPerRow},
+              {rows, 1, 1}, {quarters ? HYPER_CONNECTION_NORM_QUARTER_THREADS : kThreads, 1, 1});
+    return;
+  }
   if (combines) requireBytes(branch, bfloat16Bytes(rows, shape.hidden), "hyper-connection branch");
   // A mix binds its norm in the slots it does not use.
   std::vector<metal::MetalBuffer> bindings{std::move(streams),

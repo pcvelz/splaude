@@ -111,12 +111,17 @@ GgufDecodeFusedParams decodeFusedSegments(const LinearPlan &plan, std::span<cons
 // function constants 0-2, kernels/common/gguf_segments.h fused_formats): each
 // once, ascending, the last repeated to three, so the dispatches of one format
 // set share a pipeline, which builds and holds registers for those alone.
-void specializeFormats(metal::CommandGraph &graph, std::span<const QuantizedSegment *const> segments) {
+void specializeFormats(metal::CommandGraph &graph, std::span<const QuantizedSegment *const> segments,
+                       std::optional<uint32_t> extra = std::nullopt) {
   std::array<uint32_t, kFusedSegments> formats{};
   for (size_t i = 0; i < segments.size(); ++i) formats[i] = segments[i]->formatId;
   std::sort(formats.begin(), formats.begin() + segments.size());
   const auto distinct = std::unique(formats.begin(), formats.begin() + segments.size());
   std::fill(distinct, formats.end(), distinct[-1]);
+  if (extra) {
+    graph.specialize(std::array<uint32_t, 4>{formats[0], formats[1], formats[2], *extra});
+    return;
+  }
   graph.specialize(formats);
 }
 
@@ -681,7 +686,10 @@ void Linear::addGgufMatrix(metal::CommandGraph &graph, const LinearBuffers &b, c
   const uint32_t splits = plan.configuration().splits;
   const auto [partials, counters] = splitScratch(b, splits);
   const MatrixRowGroups groups = matrixRowGroups(w.rows);
-  const std::string rows = "_m" + std::to_string(groups.rows);
+  const bool stage = calibration_.projection.matrixStage;
+  const uint32_t kernelRows = (stage && w.rows <= 8u) ? 8u : groups.rows;
+  const std::string rows = "_m" + std::to_string(kernelRows);
+  const std::optional<uint32_t> stageFlag = stage ? std::optional<uint32_t>{1u} : std::nullopt;
   const std::vector<QuantizedSegment> &segments = p.blocks().segments;
   const auto tensor = [&](const QuantizedSegment &s, char epilogue, const metal::MetalBuffer &output,
                           const metal::MetalBuffer &aux) {
@@ -694,7 +702,7 @@ void Linear::addGgufMatrix(metal::CommandGraph &graph, const LinearBuffers &b, c
               std::move(bindings),
               GgufColumnParams{w.rows, w.matrix.inputSize, w.matrix.outputSize, s.columnOffset, s.formatId, splits},
               {s.outputSize / GGUF_COLUMN_COLUMNS, splits, groups.groups}, {GGUF_COLUMN_THREADS, 1, 1});
-    specializeFormats(graph, std::array{&s});
+    specializeFormats(graph, std::array{&s}, stageFlag);
   };
   if (w.epilogue == LinearEpilogue::HyperMix) {
     if (segments.size() != 1) throw std::invalid_argument("hyper-connection mix takes a single quantized segment");
@@ -720,7 +728,7 @@ void Linear::addGgufMatrix(metal::CommandGraph &graph, const LinearBuffers &b, c
     bindings.insert(bindings.end(), {b.output, partials, counters});
     graph.add("gguf_matrix_fused" + rows, std::move(bindings), params,
               {segmentColumns(p) / GGUF_COLUMN_COLUMNS, splits, groups.groups}, {GGUF_COLUMN_THREADS, 1, 1});
-    specializeFormats(graph, heaviestFirst(segments));
+    specializeFormats(graph, heaviestFirst(segments), stageFlag);
     return;
   }
   for (const QuantizedSegment &s : segments)

@@ -58,6 +58,13 @@ struct HyperLoopEntry final {
   metal::MetalBuffer stateGate, mixGate;
 };
 
+struct HyperMoeCombine final {
+  metal::MetalBuffer expertOutput;
+  metal::MetalBuffer routeRows;
+  metal::MetalBuffer routingWeights;
+  uint32_t routesPerRow = 0;
+};
+
 struct HyperConnection final {
   // streams[r] = rows of fp32 [streams][hidden], each a copy of embedding[r].
   static void addInit(metal::CommandGraph &graph, metal::MetalBuffer embedding, metal::MetalBuffer streams,
@@ -75,7 +82,8 @@ struct HyperConnection final {
   static void addNorm(metal::CommandGraph &graph, metal::MetalBuffer streams, const NormWeights &norm,
                       metal::MetalBuffer inject, metal::MetalBuffer normalized, metal::MetalBuffer weights,
                       HyperShape shape, uint32_t rows, metal::MetalBuffer branch = {},
-                      const HyperNormScratch &scratch = {}, uint32_t groupRows = 1);
+                      const HyperNormScratch &scratch = {}, uint32_t groupRows = 1,
+                      const HyperMoeCombine *moeCombine = nullptr);
   // The rows each threadgroup of the norm of a mix of `rows` rows takes on
   // `cores` GPU cores (addNorm's groupRows): one while the mix's threadgroups
   // of one row are no more than `rowThreadgroupsPerCore`
