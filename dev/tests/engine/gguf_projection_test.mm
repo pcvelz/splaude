@@ -1,3 +1,4 @@
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 // GGUF projections through ops::Linear (runtime/ops/LinearGguf.cpp) in every format a tile takes (the register tile
 // all but F16, quant_register_format), against fp64 references over GGML's dequantized weights
 // (GgufFormatReference.hpp). Each check forces its tile with Linear::plan(workload, config), so every GPU runs both

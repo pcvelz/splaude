@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // Parameters of the hyper-connection kernels (kernels/shared/hyper_connection.metal,
 // ops/HyperConnection.cpp): a residual of `streams` parallel streams of

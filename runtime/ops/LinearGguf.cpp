@@ -1,3 +1,4 @@
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 // GGUF projections: plan validation and dispatch (kernels/shared/gguf_linear.metal,
 // kernels/prefill/gguf_prefill_int8.metal, kernels/decode/linear_gguf_sgmatrix.metal,
 // kernels/decode/linear_gguf_column.metal); KernelSelection.cpp picks the plans.

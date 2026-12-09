@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 #include "metal/abi/Gguf.h"
 #include "metal/kernels/common/gguf_staged.h"
 

@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // The Qwen4 architecture's target (model/Qwen4Exp.hpp): its layers over the
 // blocks every Qwen target shares (model/QwenTarget.hpp). Every block reads

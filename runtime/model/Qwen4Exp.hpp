@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // The Qwen4 architecture: Qwen3.8-Flash-Next (GGUF architecture qwen4exp,
 // model type qwen4_exp) and Qwen4-35B-A3B (the same GGUF architecture, model

@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 #include "metal/CommandGraph.hpp"
 #include "metal/abi/ExecutionGeometry.h"

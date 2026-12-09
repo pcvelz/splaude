@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // Every measured constant of kernel selection, by GPU class and, where a
 // measurement says so, by core range. The rules that read them are in

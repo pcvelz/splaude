@@ -1,3 +1,4 @@
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 // GPU time of one GGUF projection through ops::Linear on the decode tiles at the row counts their plans step by: the
 // column tile at one and two rows, and at 8 to 64 rows (R8-R64) the Apple9 register tile where it holds them (up to 32)
 // and the staged tile (on the device policy's walk, a plan of 8 rows on its 8- and 16-row tiles, a gate/up pair in two

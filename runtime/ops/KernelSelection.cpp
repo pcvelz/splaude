@@ -1,3 +1,4 @@
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 #include "ops/KernelSelection.hpp"
 
 #include "metal/abi/ExecutionGeometry.h"

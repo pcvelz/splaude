@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // Hyper-connections (kernels/shared/hyper_connection.metal): a residual of
 // several parallel fp32 streams per row, which a mix (norm, low, mix) joins

@@ -1,3 +1,4 @@
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 // Decode projections of at most GGUF_COLUMN_ROWS live rows (ops::LinearTile::GgufColumn): a GEMV in registers on the
 // column tile the MoE expert tiles of few rows run (kernels/common/gguf_column_tile.h), each lane one output column, in
 // the format its tensor holds at run time. The staged tiles run a dequantize, barrier and matmul chain per 32-input

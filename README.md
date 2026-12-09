@@ -38,6 +38,41 @@ fast and prefills over 2x as fast, and it runs models larger than memory by
 loading unused weights from the SSD on demand
 ([comparison](docs/claude-code-benchmarks.md)).
 
+## Engine optimizations ported from Flint (latentmode/flint)
+
+1. **Apple9 Hybrid `GgufMatrix` + `GgufStaged` + `GgufRegister` Dispatch (`M3/M4`):**
+   - Added a hardware-independent simdgroup-staged Metal 4 `matmul2d` path (`matrix_sums_stage`, `_m8/_m16/_m32/_m48/_m64`, aliased onto `Shared::parts[sg]` with zero extra threadgroup memory).
+   - Routes narrow/tall projections (`n <= 512 && k >= 1024`, including all 81 HyperConnection `down` `256×8192` projections and `DFlashDraft` `512×2048`/`256×2048` projections) to `GgufMatrix`, small-K projections (`k <= 512`, all 81 HyperConnection `up` `8192×256`) to `GgufStaged` (`Plain`), and wide projections (`GDN qkvz`, `QSA qkv`, output projections, `lm_head`) to `GgufRegister` (`Table16`).
+   - Unlocks fused `EpHyperLow` inside `gguf_matrix_l_m8`, eliminating **162 dispatches/step**.
+2. **Fused `moe_combine` into `hyper_connection_combine_norm` (All M3/M4/M5/M6):**
+   - `hyper_connection_moe_combine_norm_{quarters,loaded}_{2048,2560}` combines routed + shared expert outputs in a `4 KB` threadgroup buffer directly inside the next mix norm, eliminating **39 `moe_combine` dispatches/step** and the `h.branch` DRAM round-trip (**bit-exact**).
+3. **3-Row Column GEMV Tile (`gguf_column3_*`) & Apple9 Pro MoE K-Partition Calibration:**
+   - Adds a 3-row register GEMV tile (`+9.5%` faster `3:8` decode steps) and calibrates MoE K-partitions (`2/2` at `R=2, 3`; `2/1` at `R=4, 8, 16`) for 14–24 core Apple9 GPUs (`KernelCalibration.hpp`).
+4. **Qwen4 `98,304`-Token `DraftVocabulary` + Fused `draft_conv_table16` (All M3/M4/M5/M6):**
+   - Verified `0` pure-ASCII tokens in `[98304, 148288)` in Qwen4's `tiktoken.model`; shrinking the draft `lm_head` from `148,288` → `98,304` cuts **33.6%** (`-70 MB/cycle`) with automatic lossless fallback to `248,000` on CJK/multilingual text.
+   - Fuses Prepare-stage `draft_conv` with `Table16` layout packing (`draft_conv_table16`), eliminating **10 `decode_linear_gguf_prepare` dispatches/cycle** (**−1.03 ms/cycle / +4.1%**).
+
+---
+
+## Benchmarks (20-core M4 Pro, [`latentmode/Qwen4-35B-A3B-Q4X-min`](https://huggingface.co/latentmode/Qwen4-35B-A3B-Q4X-min))
+
+| Benchmark | Upstream Splash 1.7.8 | **Flint** | Gain |
+|---|---:|---:|---:|
+| `decode-profile` B1 `--plain 8` | ~24.2 ms (920 dispatches) | **21.74 ms (719 dispatches)** | **−201 dispatches, +11.3%** |
+| 1-lane step costs (`3:8` / `8:8` / `9:16` / `16:16`, nominal) | 22.95 / 26.70 / 33.79 / 39.54 ms | **20.95 / 25.04–25.32 / 31.58–31.84 / 35.13–35.60 ms** | **+9.5% / +5.5–6.6% / +6.1–7.0% / +11.1–12.5%** |
+| `code_greedy` (1024 tok, nominal thermal) | 143.7–148.3 tok/s med | **158.5–164.3 med** (peak **166.9**; **181.4** short CLI) | **+10% to +14%** |
+| `prose_greedy` (1024 tok, nominal thermal) | 89.8–91.3 tok/s med | **99.5–106.9 med** (peak **110.3**) | **+11% to +17%** |
+| 108K / 213K context prefill & decode | — | **724.8 / 699.9 prefill, 89.0 / 90.9 decode** | 100% needle recall |
+
+> **Verification:** All 7 Metal/engine test suites pass (`draft-vocabulary`, `draft-attention`, `draft-selector`, `qwen4-kernels`, `gguf-projection`, `gguf-moe`, and `decode-profile --warmups on --serving-check on` with **0 runtime pipelines** created while serving).
+
+### Measured & Rejected Experiments
+- **4-bit `lm_head` (`af4g64` vs `af5g64`):** Only saved `~0.27 ms/cycle` (`~1.0%`) while doubling `lm_head` error and dropping DFlash2 acceptance `2.55 → 2.25 tok/cycle` (`-11.8%`, ~10% slower net). Kept `af5g64`.
+- **Single-TG fused MoE `select + group`:** Passed `gguf-moe` bit-for-bit, but lost fixed-row ABBA by `+0.37 ms/cycle` (1 GPU core running 8 rows sequentially vs 8 cores running `select` in parallel + 1 TG `group`). Reverted.
+- **General-domain DFlash2 fine-tune:** On 211 general sequences, `Q4X-min`'s 95.9% BF16 alignment left no general-domain gap over `RadixArk`; the MLX distillation pipeline is preserved in [`flint/dflash_distill/`](flint/dflash_distill/) for private domain-specific corpora.
+
+---
+
 ## Manual installation
 
 Needs an Apple M3 or newer with macOS 26.4 or later. Start the server with a
@@ -197,6 +232,11 @@ Every option is off unless you set it, so without them Splaude behaves like Spla
 Splaude is Splash with the options above, so everything else in Splash applies
 unchanged: [API](docs/api.md), [settings](docs/server.md),
 [performance](docs/performance.md), [how it works](https://inco.ai/blog/splash/).
+
+Engine optimizations are ported from [latentmode/flint](https://github.com/latentmode/flint)
+(Apache-2.0; its checkpoint builder [`flint/tools/build_q4x.py`](flint/tools/build_q4x.py)
+and DFlash2 distillation pipeline [`flint/dflash_distill/`](flint/dflash_distill/)
+are kept under `flint/`).
 
 ## License
 

@@ -1,4 +1,5 @@
 #pragma once
+// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // GGUF quantized projection parameters and tile geometry shared by host
 // dispatch code and Metal kernels: the staged tiles of
