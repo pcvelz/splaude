@@ -124,6 +124,10 @@ Qwen3.8-27B includes Ternary Bonsai 2 and 2.5, with vision:
 Each model loads in many sizes, 1-bit to 8-bit GGUF and 2-bit to 8-bit MLX,
 so smaller Macs can run a smaller version. Full list: [models](docs/models.md).
 
+Splash also loads AWQ, GPTQ, AutoRound and compressed-tensors checkpoints,
+block-scaled FP8 and 16-bit weights, and applies a PEFT LoRA adapter at run
+time with `--lora DIR` ([LoRA adapters](docs/models.md#lora-adapters)).
+
 ## Performance
 
 Speed bars: Splaude (Splash + Claude Code) vs plain llama.cpp, same model and

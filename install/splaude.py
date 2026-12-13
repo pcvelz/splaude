@@ -717,7 +717,9 @@ def automatic():
             installed = install(option)
     config, server = installed
     # brew's own autoupdate (homebrew/autoupdate) already keeps it current.
-    brew_autoupdate = Path.home() / "Library/LaunchAgents/com.github.domt4.homebrew-autoupdate.plist"
+    brew_autoupdate = (
+        Path.home() / "Library/LaunchAgents/com.github.domt4.homebrew-autoupdate.plist"
+    )
     config["auto_update"] = not brew_autoupdate.exists() and 0 == choose(
         "Update Splaude automatically each time it starts?", [("Yes", ""), ("No", "")]
     )

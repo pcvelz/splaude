@@ -145,8 +145,8 @@ void checkTable(const std::filesystem::path &directory) {
     splash::test::writeFile(table, part({gguf::stringKey("general.architecture", "table")}, 0, 1, 4, held));
   };
   writeTable({replacement});
-  for (const splash::model::GgufContents contents :
-       {splash::model::GgufContents::Files, splash::model::GgufContents::Headers}) {
+  for (const splash::model::SourceContents contents :
+       {splash::model::SourceContents::Files, splash::model::SourceContents::Headers}) {
     const splash::model::OpenGguf split(splash::model::TargetGgufFiles{paths, table}, contents);
     const splash::model::GgufFile &file = split.file();
     const splash::model::GgufTensor &d = file.require("d");
@@ -154,7 +154,7 @@ void checkTable(const std::filesystem::path &directory) {
                 d.bytes == replacement.data.size() && file.require("c").file == 1 &&
                 file.metadata().architecture() == "fixture" && file.metadata().unsignedValue("split.count") == 2,
             "a table file's tensor did not take the place of the parts' tensor of its name");
-    if (contents == splash::model::GgufContents::Headers) continue;
+    if (contents == splash::model::SourceContents::Headers) continue;
     gguf::Bytes read(d.bytes);
     file.source(d.file).readData(d.offset, read);
     require(read == replacement.data, "a table file's tensor is not read from the table file");

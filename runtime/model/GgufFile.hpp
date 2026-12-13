@@ -106,11 +106,6 @@ struct GgufMetadata {
   [[nodiscard]] std::string architecture() const;
 };
 
-// What a GgufFile's sources hold: whole GGUF files, whose tensor data must
-// lie in them, or only their headers, as the installer copies them before any
-// download for the engine's model check, which plans the target from them.
-enum class GgufContents : uint8_t { Files, Headers };
-
 class GgufFile final {
 public:
   // Parses the header of source and sets where its tensor data starts.
@@ -126,7 +121,7 @@ public:
   // instead, in its type there, as the n-gram table of another quantization
   // is. Its metadata is not the GGUF's, so a table stamped as a part of any
   // split loads.
-  explicit GgufFile(std::span<WeightSource *const> sources, GgufContents contents = GgufContents::Files,
+  explicit GgufFile(std::span<WeightSource *const> sources, SourceContents contents = SourceContents::Files,
                     WeightSource *table = nullptr);
 
   [[nodiscard]] const WeightSource &source() const noexcept { return *sources_.front(); }
@@ -143,7 +138,7 @@ public:
 private:
   // No file yet: what a table file's header is parsed into.
   GgufFile() = default;
-  void parse(WeightSource &source, uint32_t file, GgufContents contents);
+  void parse(WeightSource &source, uint32_t file, SourceContents contents);
   std::vector<WeightSource *> sources_;
   GgufMetadata metadata_;
   std::map<std::string, std::vector<double>, std::less<>> arrays_;
@@ -169,8 +164,8 @@ struct TargetGgufFiles final {
 // copies nor moves.
 class OpenGguf final {
 public:
-  explicit OpenGguf(const std::vector<std::filesystem::path> &paths, GgufContents contents = GgufContents::Files);
-  explicit OpenGguf(const TargetGgufFiles &files, GgufContents contents = GgufContents::Files);
+  explicit OpenGguf(const std::vector<std::filesystem::path> &paths, SourceContents contents = SourceContents::Files);
+  explicit OpenGguf(const TargetGgufFiles &files, SourceContents contents = SourceContents::Files);
   OpenGguf(const OpenGguf &) = delete;
   OpenGguf &operator=(const OpenGguf &) = delete;
 
