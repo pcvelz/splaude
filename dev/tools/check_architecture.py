@@ -230,8 +230,9 @@ NOTE_ALLOWANCE: dict[str, int] = {
 # runtime/engine's production lines, which go down unless the owner raises
 # them; why each raise was made is in the git log of this line. Splaude:
 # upstream's budget plus the fork's own runtime/engine lines (the
-# --keep-replies and --hold-replies state holding).
-ENGINE_LINE_BUDGET = 36_623
+# --keep-replies and --hold-replies state holding), plus the lines the
+# upstream sync merge added (cheaper idle-state eviction and its callers).
+ENGINE_LINE_BUDGET = 36_738
 C_LIKE_SUFFIXES = SOURCE_SUFFIXES | {".swift"}
 HASH_COMMENT_SUFFIXES = {"", ".sh", ".bash", ".fish", ".mk", ".yml", ".yaml", ".toml"}
 C_LIKE_COMMENT = re.compile(

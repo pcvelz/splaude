@@ -3,12 +3,12 @@ set -euo pipefail
 
 # Flint — Qwen4-35B-A3B-Q4X-min launcher (Apple Silicon M3–M6, macOS 26.4+)
 # Usage:
-#   ./flint/run.sh                          # Serve OpenAI API on 127.0.0.1:8000 (vision ON, 1M context)
-#   ./flint/run.sh --no-vision              # Serve text-only (--language-only, saves vision RAM)
-#   ./flint/run.sh --port 8001              # Custom port
-#   ./flint/run.sh --max-memory 35G         # Custom memory cap (default: 35G)
-#   ./flint/run.sh --model-dir /path/to/dir # Use a local checkpoint directory (--offline)
-#   ./flint/run.sh --prompt "Hello"         # One-shot CLI query against a running server on PORT
+#   flint/run.sh                          # Serve OpenAI API on 127.0.0.1:8000 (vision ON, 1M context)
+#   flint/run.sh --no-vision              # Serve text-only (--language-only, saves vision RAM)
+#   flint/run.sh --port 8001              # Custom port
+#   flint/run.sh --max-memory 35G         # Custom memory cap (default: 35G)
+#   flint/run.sh --model-dir /path/to/dir # Use a local checkpoint directory (--offline)
+#   flint/run.sh --prompt "Hello"         # One-shot CLI query against a running server on PORT
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
