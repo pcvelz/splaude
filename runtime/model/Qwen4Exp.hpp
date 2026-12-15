@@ -100,10 +100,7 @@ struct Qwen4ExpLayout final : QwenHybridLayout {
                           .fullAttentionPeriod = 4,
                           .maskToken = 248077,
                           .stopTokens = {248044, 248046},
-                          // First 98,304 tokens cover 100% of English/code/math below the CJK block
-                          // (0 misses across 174,901 tokens), cutting draft lm_head by 33.6% with
-                          // automatic lossless fallback to full 248,320 vocab on CJK/multilingual text.
-                          .draftVocabulary = ops::DraftVocabulary{98'304, 248'000},
+                          .draftVocabulary = kQwenDraftVocabulary,
                           .narrowDraftVocabulary = kQwenNarrowDraftVocabulary,
                           .ffnKind = QwenFfnKind::SparseMoe,
                           .experts = 512,
@@ -198,10 +195,7 @@ inline constexpr Qwen4ExpLayout kQwen4_35BLayout{
                       .fullAttentionPeriod = 4,
                       .maskToken = 248077,
                       .stopTokens = {248044, 248046},
-                      // First 98,304 tokens cover 100% of English/code/math below the CJK block
-                      // (0 misses across 174,901 tokens), cutting draft lm_head by 33.6% with
-                      // automatic lossless fallback to full 248,320 vocab on CJK/multilingual text.
-                      .draftVocabulary = ops::DraftVocabulary{98'304, 248'000},
+                      .draftVocabulary = kQwenDraftVocabulary,
                       .narrowDraftVocabulary = kQwenNarrowDraftVocabulary,
                       // Its draft reads the next layer's mix of each id.
                       .draftReadsNextMix = true,
