@@ -113,10 +113,10 @@ inline void project(device const bfloat *input, Planes planes, Planes up, device
 // bit for bit) for each stream s = 0..3 over the tile's 32 output columns,
 // accumulating normalized * sigmoid(bf16(gate)) into registers and writing the
 // stream mean directly to `output` with zero gate DRAM traffic.
+template <ushort Rows>
 inline void project_hyper_mix(device const bfloat *input, Planes planes, device const bfloat *normalized,
                               device bfloat *output, const GgufColumnParams p, uint tile, uint sg, uint lane,
-                              threadgroup Shared<false> &shared) {
-  constexpr ushort Rows = GGUF_COLUMN_ROWS;
+                              threadgroup Shared<false, Rows> &shared) {
   const uint tid = sg * 32 + lane, K = p.input_size, groups = K / 32;
   const uint first = sg * groups / GGUF_COLUMN_SPLITS, last = (sg + 1) * groups / GGUF_COLUMN_SPLITS;
   const uint hidden = p.out_stride / HYPER_CONNECTION_MAXIMUM_STREAMS;
@@ -215,8 +215,8 @@ kernel void gguf_column_u(GGUF_COLUMN_ARGS, device bfloat *output [[buffer(4)]],
                           constant GgufColumnParams &p [[buffer(8)]], GGUF_COLUMN_THREAD_ARGS) {
   (void)partials;
   (void)counters;
-  threadgroup gguf_column::Shared<false> shared;
-  gguf_column::project_hyper_mix(input, {w0, w1, meta}, normalized, output, p, group.x, sg, lane, shared);
+  threadgroup gguf_column::Shared<false, GGUF_COLUMN_ROWS> shared;
+  gguf_column::project_hyper_mix<GGUF_COLUMN_ROWS>(input, {w0, w1, meta}, normalized, output, p, group.x, sg, lane, shared);
 }
 #undef GGUF_COLUMN_PLAIN
 #undef GGUF_COLUMN_THREAD_ARGS

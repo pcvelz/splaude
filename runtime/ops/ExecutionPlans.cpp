@@ -130,37 +130,52 @@ std::vector<uint32_t> ExecutionPlans::prefillRowClasses(std::optional<std::pair<
                                                         std::span<const RelativeAttentionVariant> relativeAttention,
                                                         kv::Layout kvLayout, bool hyperNorms) const {
   std::vector<uint32_t> first;
-  std::tuple<LinearTile, uint32_t, MoeExpertTile, bool, uint32_t> last{};
-  // The relative attention's kernels warmup's chunks run after no history:
-  // the most rows' and those of the classes so far.
-  std::set<std::string> warmed = relativeKernels(*this, relativeAttention, kvLayout, SPLASH_PREFILL_TOKEN_BUDGET);
-  for (uint32_t rows = 1; rows <= SPLASH_PREFILL_TOKEN_BUDGET; ++rows) {
-    const LinearPlan plan = linear_.plan({{GGUF_TILE_COLUMNS, GGUF_TILE_COLUMNS}, rows});
-    const LinearTile tile = plan.configuration().tile;
-    // Only the staged, register and matrix tiles' kernels are named by their height.
-    const bool named =
-        tile == LinearTile::GgufStaged || tile == LinearTile::GgufRegister || tile == LinearTile::GgufMatrix;
-    MoeConfig config{};
-    if (moe)
-      config = selectMoe(calibration(), linear_.int8Activations(), StepKind::Prefill, moe->first, moe->second, rows);
-    const uint32_t rowKey = tile == LinearTile::GgufColumn
-                                ? columnKernelRows(rows)
-                                : (tile == LinearTile::GgufMatrix && calibration().projection.matrixStage && rows <= 8u)
-                                      ? 8u
-                                      : named ? plan.storageRows() : 0u;
-    const std::tuple key{tile, rowKey, config.expertTile, config.int8Passes,
-                         hyperNorms ? hyperNormGroupRows(rows) : 0u};
-    const std::set<std::string> kernels = relativeKernels(*this, relativeAttention, kvLayout, rows);
-    if (first.empty() || key != last || !std::ranges::includes(warmed, kernels)) {
-      first.push_back(rows);
-      warmed.insert(kernels.begin(), kernels.end());
+  // With Apple9's hybrid routing (matrixStage), a 32x32 probe alone misses the
+  // wide register/staged classes (k <= 512 routes the small probe to staged),
+  // so scan a wide shape too and merge the class-start rows.
+  constexpr std::array<std::pair<uint32_t, uint32_t>, 2> kProbes{{
+      {GGUF_TILE_COLUMNS, GGUF_TILE_COLUMNS},
+      {5120, 5120},
+  }};
+  const uint32_t probeCount = calibration().projection.matrixStage ? 2u : 1u;
+  for (uint32_t probe = 0; probe < probeCount; ++probe) {
+    const auto [probeN, probeK] = kProbes[probe];
+    std::vector<uint32_t> probeFirst;
+    std::tuple<LinearTile, uint32_t, MoeExpertTile, bool, uint32_t> last{};
+    // The relative attention's kernels warmup's chunks run after no history:
+    // the most rows' and those of the classes so far.
+    std::set<std::string> warmed = relativeKernels(*this, relativeAttention, kvLayout, SPLASH_PREFILL_TOKEN_BUDGET);
+    for (uint32_t rows = 1; rows <= SPLASH_PREFILL_TOKEN_BUDGET; ++rows) {
+      const LinearPlan plan = linear_.plan({{probeN, probeK}, rows});
+      const LinearTile tile = plan.configuration().tile;
+      // Only the staged, register and matrix tiles' kernels are named by their height.
+      const bool named =
+          tile == LinearTile::GgufStaged || tile == LinearTile::GgufRegister || tile == LinearTile::GgufMatrix;
+      MoeConfig config{};
+      if (moe)
+        config = selectMoe(calibration(), linear_.int8Activations(), StepKind::Prefill, moe->first, moe->second, rows);
+      const uint32_t rowKey = tile == LinearTile::GgufColumn
+                                  ? columnKernelRows(rows)
+                                  : (tile == LinearTile::GgufMatrix && calibration().projection.matrixStage && rows <= 8u)
+                                        ? 8u
+                                        : named ? plan.storageRows() : 0u;
+      const std::tuple key{tile, rowKey, config.expertTile, config.int8Passes,
+                           hyperNorms ? hyperNormGroupRows(rows) : 0u};
+      const std::set<std::string> kernels = relativeKernels(*this, relativeAttention, kvLayout, rows);
+      if (probeFirst.empty() || key != last || !std::ranges::includes(warmed, kernels)) {
+        probeFirst.push_back(rows);
+        warmed.insert(kernels.begin(), kernels.end());
+      }
+      last = key;
     }
-    last = key;
+    // Warmup's chunk of the most rows (ServingRuntime::requireWarmup) warms the
+    // class those rows start: the M5 Pro's 64-row expert passes of the 35B and
+    // the 122B, whose second 2,048-row prefill took 0.6 s of the 35B's start.
+    if (probeFirst.back() == SPLASH_PREFILL_TOKEN_BUDGET) probeFirst.pop_back();
+    first.insert(first.end(), probeFirst.begin(), probeFirst.end());
   }
-  // Warmup's chunk of the most rows (ServingRuntime::requireWarmup) warms the
-  // class those rows start: the M5 Pro's 64-row expert passes of the 35B and
-  // the 122B, whose second 2,048-row prefill took 0.6 s of the 35B's start.
-  if (first.back() == SPLASH_PREFILL_TOKEN_BUDGET) first.pop_back();
+  std::ranges::sort(first);
+  first.erase(std::unique(first.begin(), first.end()), first.end());
   return first;
 }
 
@@ -185,32 +200,47 @@ std::vector<uint32_t> ExecutionPlans::decodeRowClasses(uint32_t mostRows,
     throw std::invalid_argument("a decode step takes one to the most lanes");
   const FloatTileCalibration &floats = calibration().floatTile;
   std::vector<uint32_t> first;
-  std::tuple<LinearTile, uint32_t, bool, uint32_t, bool, uint32_t, uint32_t, uint32_t, bool, uint32_t, uint32_t> last{};
-  for (uint32_t rows = 1; rows <= mostRows; ++rows) {
-    const LinearPlan plan = decodeLinear_.plan({{GGUF_TILE_COLUMNS, GGUF_TILE_COLUMNS}, rows});
-    const LinearTile tile = plan.configuration().tile;
-    const bool named =
-        tile == LinearTile::GgufStaged || tile == LinearTile::GgufRegister || tile == LinearTile::GgufMatrix;
-    MoeConfig config{};
-    if (moe)
-      config = selectMoe(calibration(), linear_.int8Activations(), StepKind::Decode, moe->first, moe->second, rows);
-    const uint32_t rowKey = tile == LinearTile::GgufColumn
-                                ? columnKernelRows(rows)
-                                : (tile == LinearTile::GgufMatrix && calibration().projection.matrixStage && rows <= 8u)
-                                      ? 8u
-                                      : named ? plan.storageRows() : 0u;
-    const std::tuple key{tile, rowKey, floats.neuralAccelerator && rows >= floats.minimumRows,
-                         uint32_t(config.expertTile), moe && MoE::plan(moe->first, rows, config).narrow(),
-                         uint32_t(config.gateUpPartitions), uint32_t(config.downPartitions),
-                         kernels.messageGates ? MessageGate::groupRows(rows) : 0u,
-                         kernels.blockResidualMixes && BlockResidualMix::rowKernels(rows),
-                         kernels.relativeAttention
-                             ? RelativeAttention::decodeTileRows(StepRows{lanes, rows, SPLASH_TARGET_VERIFY_ROWS})
-                             : 0u,
-                         kernels.hyperNorms ? hyperNormGroupRows(rows) : 0u};
-    if (first.empty() || key != last) first.push_back(rows);
-    last = key;
+  // With Apple9's hybrid routing (matrixStage), cover all three decode
+  // branches (small-K/column, narrow-tall matrix, wide register/staged).
+  constexpr std::array<std::pair<uint32_t, uint32_t>, 3> kProbes{{
+      {GGUF_TILE_COLUMNS, GGUF_TILE_COLUMNS},
+      {512, 5120},
+      {5120, 5120},
+  }};
+  const uint32_t probeCount = calibration().projection.matrixStage ? 3u : 1u;
+  for (uint32_t probe = 0; probe < probeCount; ++probe) {
+    const auto [probeN, probeK] = kProbes[probe];
+    std::vector<uint32_t> probeFirst;
+    std::tuple<LinearTile, uint32_t, bool, uint32_t, bool, uint32_t, uint32_t, uint32_t, bool, uint32_t, uint32_t> last{};
+    for (uint32_t rows = 1; rows <= mostRows; ++rows) {
+      const LinearPlan plan = decodeLinear_.plan({{probeN, probeK}, rows});
+      const LinearTile tile = plan.configuration().tile;
+      const bool named =
+          tile == LinearTile::GgufStaged || tile == LinearTile::GgufRegister || tile == LinearTile::GgufMatrix;
+      MoeConfig config{};
+      if (moe)
+        config = selectMoe(calibration(), linear_.int8Activations(), StepKind::Decode, moe->first, moe->second, rows);
+      const uint32_t rowKey = tile == LinearTile::GgufColumn
+                                  ? columnKernelRows(rows)
+                                  : (tile == LinearTile::GgufMatrix && calibration().projection.matrixStage && rows <= 8u)
+                                        ? 8u
+                                        : named ? plan.storageRows() : 0u;
+      const std::tuple key{tile, rowKey, floats.neuralAccelerator && rows >= floats.minimumRows,
+                           uint32_t(config.expertTile), moe && MoE::plan(moe->first, rows, config).narrow(),
+                           uint32_t(config.gateUpPartitions), uint32_t(config.downPartitions),
+                           kernels.messageGates ? MessageGate::groupRows(rows) : 0u,
+                           kernels.blockResidualMixes && BlockResidualMix::rowKernels(rows),
+                           kernels.relativeAttention
+                               ? RelativeAttention::decodeTileRows(StepRows{lanes, rows, SPLASH_TARGET_VERIFY_ROWS})
+                               : 0u,
+                           kernels.hyperNorms ? hyperNormGroupRows(rows) : 0u};
+      if (probeFirst.empty() || key != last) probeFirst.push_back(rows);
+      last = key;
+    }
+    first.insert(first.end(), probeFirst.begin(), probeFirst.end());
   }
+  std::ranges::sort(first);
+  first.erase(std::unique(first.begin(), first.end()), first.end());
   return first;
 }
 

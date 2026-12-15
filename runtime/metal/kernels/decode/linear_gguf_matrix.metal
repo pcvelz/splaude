@@ -120,6 +120,7 @@ inline void project(device const bfloat *input, Planes planes, device const bflo
 inline void project_hyper_mix(device const bfloat *input, Planes planes, device const bfloat *normalized,
                               device bfloat *output, const GgufColumnParams p, uint tile, uint rows_group, uint sg,
                               uint lane, threadgroup Shared &shared) {
+  constexpr uint kOutputs = uint(kMatrixFragmentRows) * GGUF_COLUMN_COLUMNS / GGUF_COLUMN_THREADS;
   const uint tid = sg * 32 + lane, K = p.input_size, groups = K / 32;
   const uint hidden = p.out_stride / HYPER_CONNECTION_MAXIMUM_STREAMS;
   const uint row0 = rows_group * kMatrixFragmentRows, live = min(p.rows - row0, uint(kMatrixFragmentRows));
@@ -132,14 +133,12 @@ inline void project_hyper_mix(device const bfloat *input, Planes planes, device 
     quant_pair_table<F>(shared.table, tid, GGUF_COLUMN_THREADS);
     for (uint stream = 0; stream < HYPER_CONNECTION_MAXIMUM_STREAMS; ++stream) {
       const uint stream_col0 = stream * hidden + out_col0;
-      matrix_sums<F, 1>(
-          input + ulong(row0) * K, K, planes.w0, planes.w1, planes.meta, stream_col0, sg, groups, GGUF_COLUMN_SPLITS,
-          shared.table, ushort(lane), [&](ushort, auto elements) __attribute__((always_inline)) {
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            elements([&](uint row, uint col, float v) __attribute__((always_inline)) {
-              if (row < live) shared.parts[sg][row][col] = v;
-            });
-            threadgroup_barrier(mem_flags::mem_threadgroup);
+      const auto fold = [&](ushort, auto elements) __attribute__((always_inline)) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        elements([&](uint row, uint col, float v) __attribute__((always_inline)) {
+          if (row < live) shared.parts[sg][row][col] = v;
+        });
+        threadgroup_barrier(mem_flags::mem_threadgroup);
 #pragma unroll
         for (uint o = 0; o < kOutputs; ++o) {
           const uint index = tid + o * GGUF_COLUMN_THREADS, row = index / GGUF_COLUMN_COLUMNS,

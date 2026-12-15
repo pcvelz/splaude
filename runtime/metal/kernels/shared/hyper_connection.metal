@@ -227,53 +227,56 @@ inline void hyper_norm_quarter_row(device float *streams, device const float *no
       mine[i] = hyper_combined(mine[i], b[i], w);
       x[q * kNormHidden + tid + i * kRowThreads] = mine[i];
     }
-    }
-  for (uint r = 0; r < kRows; ++r) {
-    float sum = 0.0f;
-    if (r < rows)
-      for (uint i = 0; i < kNormValues; ++i) sum += xs[r][i] * xs[r][i];
-    sum = simd_sum(sum);
-    if (lane == 0) scratch[sg * kRows + r] = sum;
+  }
+  float sum = 0.0f;
+  for (uint i = 0; i < kNormValues; ++i) sum += mine[i] * mine[i];
+  // The threadgroup's simdgroup `simdgroup` is quarter q's simdgroup
+  // simdgroup % kSimdgroups.
+  sum = simd_sum(sum);
+  if (lane == 0) scratch[simdgroup] = sum;
+  if (kCombines) threadgroup_barrier(mem_flags::mem_threadgroup | mem_flags::mem_device);
+  else threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (tid == 0) {
+    float total = 0.0f;
+    for (uint g = 0; g < kSimdgroups; ++g) total += scratch[q * kSimdgroups + g];
+    scales[q] = rsqrt(total / kNormHidden + kRmsEpsilon);
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  float dots[kRows][kStreams];
-  for (uint r = 0; r < kRows; ++r) {
-    for (uint j = 0; j < kStreams; ++j) dots[r][j] = 0.0f;
-    if (r >= rows) continue;
-    float total = 0.0f;
-    for (uint g = 0; g < kSimdgroups; ++g) total += scratch[g * kRows + r];
-    const float scale = rsqrt(total / kNormHidden + kRmsEpsilon);
-    device bfloat *out = normalized + ulong(first_row + r) * width;
+  device bfloat *out = normalized + ulong(row) * width;
+  float dot = 0.0f;
+  if (!p.inject) {
     for (uint i = 0; i < kNormValues; ++i) {
-      const float v = xs[r][i] * scale * ns[i];
-      out[first + i * kRowThreads] = bfloat(v);
-      if (p.inject)
-        for (uint j = 0; j < kStreams; ++j) dots[r][j] += ws[j][i] * v;
+      const uint c = q * kNormHidden + tid + i * kRowThreads;
+      out[c] = bfloat(mine[i] * scales[q] * norm[c]);
+    }
+  } else {
+    device const float *w = inject + ulong(q) * width;
+    for (uint s = 0; s < kStreams; ++s) {
+      const float scale = scales[s];
+      float xv[kNormValues], ns[kNormValues], ws[kNormValues];
+      for (uint i = 0; i < kNormValues; ++i) {
+        const uint c = s * kNormHidden + tid + i * kRowThreads;
+        xv[i] = x[c];
+        ns[i] = norm[c];
+        ws[i] = w[c];
+      }
+      for (uint i = 0; i < kNormValues; ++i) {
+        const uint c = s * kNormHidden + tid + i * kRowThreads;
+        const float v = xv[i] * scale * ns[i];
+        if (s == q) out[c] = bfloat(v);
+        dot += ws[i] * v;
+      }
     }
   }
   if (!p.inject) return;
-  // Every thread has read the sums: the dots' sums reuse their scratch, and
-  // thread t below kRows * kStreams holds dot t % kStreams of the group's row
-  // t / kStreams.
+  dot = simd_sum(dot);
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  for (uint r = 0; r < kRows; ++r)
-    for (uint j = 0; j < kStreams; ++j) {
-      const float d = simd_sum(dots[r][j]);
-      if (lane == 0) scratch[(sg * kRows + r) * kStreams + j] = d;
-    }
+  if (lane == 0) scratch[simdgroup] = dot;
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  const uint r = tid / kStreams, j = tid % kStreams;
-  float own = 0.0f;
-  if (tid < kRows * kStreams)
-    for (uint g = 0; g < kSimdgroups; ++g) own += scratch[(g * kRows + r) * kStreams + j];
-  device coherent(device) float *parts = partials + ulong(first_row) * kStreams * kStreams;
-  if (tid < rows * kStreams) parts[(r * kStreams + s) * kStreams + j] = own;
-  if (!split_arrive_last(counters + group, kStreams, tid, arrival)) return;
-  if (tid < rows * kStreams) {
-    const float dot = split_sum(own, s, kStreams, [&](uint t) { return parts[(r * kStreams + t) * kStreams + j]; });
-    weights[(first_row + r) * kStreams + j] = 2.0f * splash_sigmoid(dot / kStreams);
-  }
-  split_release(counters + group, tid);
+  if (tid != 0) return;
+  float total = 0.0f;
+  for (uint g = 0; g < kSimdgroups; ++g) total += scratch[q * kSimdgroups + g];
+  weights[row * kStreams + q] = 2.0f * splash_sigmoid(total / kStreams);
 }
 
 // Bindings: the streams, the norm, the injection weights, the normalized
