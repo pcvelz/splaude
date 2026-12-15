@@ -1329,17 +1329,8 @@ class MultiplexedRuntime:
                 return
             if self._process_factory is None:
                 process = self._spawn(command)
-                # The engine's lines reach the console as the server's do: one
-                # that stops draining never blocks the engine loop, which
-                # writes one at each request's first token.
-                relay = diagnostics.relay_engine_lines(process.stderr)
             else:
                 process = self._process_factory()
-            if process.stdin is None or process.stdout is None:
-                raise EngineUnhealthy(
-                    "native process did not expose binary stdin/stdout"
-                )
-            os.set_blocking(process.stdin.fileno(), False)
         except BaseException as error:
             # A missing executable stays missing; any other spawn error, as
             # fork's ENOMEM under pressure, may not.
