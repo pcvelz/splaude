@@ -13,6 +13,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 COMPLETIONS = REPO / "install/completions"
+LOCAL_PATH_OPTIONS = (
+    "--model-dir",
+    "--draft-model",
+    "--mmproj",
+    "--lora",
+    "--chat-template-file",
+    "--ple",
+)
 SUGGESTED = ("suggested/Model-GGUF:UD-Q4_K_M", "suggested/Model-4bit")
 LOCAL = ("community/custom-splash", "community/linked-splash")
 GGUF = ("unsloth/Model-GGUF:Q8_0", "unsloth/Model-GGUF:UD-Q4_K_M")
@@ -408,7 +416,7 @@ class CompletionTests(unittest.TestCase):
         (self.root / "local dir").mkdir()
         (self.root / "local dir/target.gguf").touch()
         for shell in bash_paths():
-            for flag in ("--model-dir", "--draft-model", "--mmproj", "--lora", "--ple"):
+            for flag in LOCAL_PATH_OPTIONS:
                 # Words as Bash 4 and later split flag= and flag=t.
                 for words in ([flag, "="], [flag, "=", "t"]):
                     with self.subTest(shell=shell, words=words):
@@ -439,7 +447,7 @@ class CompletionTests(unittest.TestCase):
     def test_zsh_completes_local_model_paths_with_spaces(self):
         _, directory = self.layout()
         (self.root / "local target.gguf").touch()
-        for flag in ("--model-dir", "--draft-model", "--mmproj", "--lora", "--ple"):
+        for flag in LOCAL_PATH_OPTIONS:
             with self.subTest(flag=flag):
                 result = self.shell_tab(
                     directory / "_splash", f"splash serve {flag} local\\ t"
@@ -453,7 +461,7 @@ class CompletionTests(unittest.TestCase):
         _, directory = self.layout()
         target = self.root / "local target.gguf"
         target.touch()
-        for flag in ("--model-dir", "--draft-model", "--mmproj", "--lora", "--ple"):
+        for flag in LOCAL_PATH_OPTIONS:
             with self.subTest(flag=flag):
                 self.assertEqual(
                     self.fish_complete(

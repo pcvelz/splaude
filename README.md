@@ -155,6 +155,7 @@ that model's exact shape.
 
 Qwen3.8-27B includes Ternary Bonsai 2 and 2.5, with vision:
 `prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0` (7.2 GB).
+Qwen4-35B-A3B also loads [oQh v2](docs/models.md#oqh-v2) checkpoints.
 
 Each model loads in many sizes, 1-bit to 8-bit GGUF and 2-bit to 8-bit MLX,
 so smaller Macs can run a smaller version. Full list: [models](docs/models.md).
@@ -238,6 +239,10 @@ Engine optimizations are ported from [latentmode/flint](https://github.com/laten
 and DFlash2 distillation pipeline [`flint/dflash_distill/`](flint/dflash_distill/)
 are kept under `flint/`).
 
+- [What’s new in Splash 1.8.2](docs/release-notes/1.8.2.md)
+- [Documentation](docs/README.md): configuration, API, internals, building, and testing.
+- [Issues and feedback](https://github.com/incoai/splash/issues)
+
 ## License
 
-Apache-2.0; see [third-party notices](THIRD_PARTY_NOTICES).
+Apache-2.0; see [third-party notices](THIRD_PARTY_NOTICES). Model weights keep their own licenses.
