@@ -778,7 +778,9 @@ void checkDecodeArenaPages(const model::LoadedModel &loaded) {
 // arena, whose context reaches sharded block selection (past 128K tokens),
 // holds its selection scratch: 131,104 B a row, 8.4 MB at four lanes' 64 rows;
 // its decode and prefill arenas each hold its mix norms' dot parts and
-// counters (ops::HyperNormScratch), a page each. A prefill arena's draft
+// counters (ops::HyperNormScratch), a page each, and its decode arena the
+// table a mix's down projection writes for the up projection, 49,152 B, and
+// its sums, 16,384 B. A prefill arena's draft
 // context tables lie over its target's transient layer workspace
 // (prefillContextTensor), which takes 48 MiB off Qwen3.8-27B's, 24 MiB off
 // Qwen3.6-35B-A3B's, 28 MiB off Flash-Next's and 26 MiB off Inkling-2-Mini's.
@@ -1423,7 +1425,7 @@ int main() {
     // PLE and the mixer share their row buffers with the block scores,
     // saving one 40 MiB stream and the 64 MiB + 32 KiB score matrix.
     checkArenasHoldTheirLanes("Qwen3.8-Flash-Next", loadedModel<model::Qwen4ExpWeights>(),
-                              {136'413'184, 127'827'968}, {678'051'840, 560'889'856, 560'889'856});
+                              {136'478'720, 127'893'504}, {678'051'840, 560'889'856, 560'889'856});
     checkArenasHoldTheirLanes("Inkling-2-Mini", loadedModel<model::Inkling2LoopWeights>(),
                               {148'275'200, 143'900'672}, {470'155'264, 382'812'160, 382'812'160});
     checkArenasHoldTheirLanes("Muse-Glimmer-1.5-30B", loadedModel<model::MuseGlimmerWeights>(),

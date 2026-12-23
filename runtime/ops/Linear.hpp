@@ -518,6 +518,10 @@ struct LinearBuffers final {
   metal::MetalBuffer residual;
   metal::MetalBuffer gateScratch;
   LinearScratch scratch{};
+  // The table and its sums a register plan's HyperLow or HyperMix epilogue writes for the next plan, apart from the
+  // scratch table the plan reads.
+  metal::MetalBuffer nextTable{};
+  metal::MetalBuffer nextSums{};
   // What the scratch table holds (for example after fused RMSNorm). A plan
   // that reads a table prepares one unless this describes its input.
   PreparedInput prepared{};
@@ -604,21 +608,28 @@ public:
   // bf16 on the column or matrix tile, whose kernels decode every quantized
   // format at run time, of quantized segments alone. The policy plans a
   // HyperLow workload as it plans the plain one, so its sums are the plain
-  // plan's bit for bit.
-  [[nodiscard]] static bool takesHyperLow(const LinearPlan &plan, const Projection &projection) noexcept;
+  // plan's bit for bit. The register tile takes it, of one segment, where the
+  // up projection reads a table (`next`): it writes that table
+  // (LinearBuffers::nextTable) and no bf16 rows.
+  [[nodiscard]] static bool takesHyperLow(const LinearPlan &plan, const Projection &projection,
+                                          LinearInput next = LinearInput::Plain) noexcept;
   // Whether a plain `plan` of `projection` takes the HyperMix epilogue: unsplit
   // from plain rows into bf16 on the column, matrix or prefill tile of a single
   // quantized segment of whole rows whose columns are
   // HYPER_CONNECTION_MAXIMUM_STREAMS streams of whole 64-column tiles. The
   // policy plans a HyperMix workload as it plans the plain one, so its gate
-  // sums and stream average match the two dispatches bit for bit.
-  [[nodiscard]] static bool takesHyperMix(const LinearPlan &plan, const Projection &projection) noexcept;
+  // sums and stream average match the two dispatches bit for bit. The register
+  // tile takes it from its table, and where the plan that reads the mix takes
+  // a table too (`next`) writes that beside the bf16 rows.
+  [[nodiscard]] static bool takesHyperMix(const LinearPlan &plan, const Projection &projection,
+                                          LinearInput next = LinearInput::Plain) noexcept;
   // The plan of a hyper-connection mix's up projection of `rows` rows with the
   // stream average as its epilogue (HyperMix), where a tile takes it: the
   // policy's of the plain projection, but the prefill tile's where that runs
   // the staged tile past kMostStagedMixRows (Apple9's), whose mix takes a
   // dispatch of its own.
-  [[nodiscard]] std::optional<LinearPlan> hyperMixPlan(const Projection &up, uint32_t rows) const;
+  [[nodiscard]] std::optional<LinearPlan> hyperMixPlan(const Projection &up, uint32_t rows,
+                                                       LinearInput next = LinearInput::Plain) const;
   // Returns what the scratch table describes after the dispatch. For an
   // updated projection, lora_tile adds B(Ax) to the base plan's FP32 sums
   // before applying the epilogue and rounding once. A gate/up plan takes

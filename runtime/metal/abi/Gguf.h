@@ -59,6 +59,11 @@
 #define GGUF_DECODE_RESIDUAL 1u
 #define GGUF_DECODE_UP_WITH_GATE 2u
 #define GGUF_DECODE_FLOAT32 3u
+#define GGUF_DECODE_HYPER_MIX 4u
+#define GGUF_DECODE_HYPER_LOW_TABLE 5u
+// The hyper-connection mix's register tile: a stream's columns a threadgroup, in two simdgroups a stream.
+#define GGUF_REGISTER_MIX_COLUMNS 32u
+#define GGUF_REGISTER_MIX_THREADS 256u
 // Decode tile of a PQ2_0 gate/up pair in one pass
 // (LinearConfig::oneGateUpPass): one simdgroup staging the same
 // GGUF_STAGED_COLUMNS columns of both tensors.
@@ -278,7 +283,8 @@ struct GgufDecodeParams {
   uint32_t splits;      // K partitions; 1 = no cross-threadgroup reduction
   uint32_t out_stride;  // columns of a destination row
   uint32_t out_offset;  // first destination column of the tensor
-  uint32_t spread;      // staged tile: 1 = each column tile starts its K walk at its own step, 0 = lockstep
+  uint32_t spread;      // staged tile: 1 = each column tile starts its K walk at its own step, 0 = lockstep;
+                        // the hyper-connection mix (_u): 1 = it writes the next plan's table
 };
 static_assert(sizeof(GgufDecodeParams) == 20, "GGUF decode parameters are 20 bytes on both sides");
 
