@@ -145,21 +145,19 @@ source checkout or a data directory is deleted. Its pins of the snapshot then
 go too, as they would keep it from `hf cache prune`. A pin of no record, as an
 earlier release wrote, an installation being published writes before its link
 or a held assembly has in its own name, one of a volume not mounted and one
-whose link cannot be looked at, as in a folder the user has not let the app
+whose link cannot be looked at, as in a folder the user has not let the program
 read (Documents, Desktop, Downloads), keep their snapshots. To tell, a removal
-or an update looks at those links, and in the app macOS may first ask the user
-to let it read such a folder. The files an installation of another models
+or an update looks at those links. The files an installation of another models
 root of the account links stay as well, with or without a pin: a removal or
-an update reads the records of the assemblies in the app's models root,
+an update reads the records of the assemblies in the default models root,
 `~/Library/Application Support/Splash/models`, where an earlier release's
 installations may have left no record, and in the models root of each link
 `pin-owners` records, but for a root gone from its recorded volume and for a
 standalone LoRA's or draft's record, which names its own folder in a Hub
 snapshot and no models root. While one of those roots or records cannot be
-read, as on a volume not mounted at its place, in a folder the app may not
-read or where a record is damaged, no Hub cache file goes, as while a record
-of this root cannot be read, and a removal reports 0 bytes, which the app
-words as "Its files stayed: other models or tools use them." `remove` reports
+read, as on a volume not mounted at its place, in a folder that may not
+be read or where a record is damaged, no Hub cache file goes, as while a record
+of this root cannot be read, and a removal reports 0 bytes. `remove` reports
 `{"event": "removed", "bytes": FREED}` on stdout; it fails as `prepare` does
 until a link is gone, and a failure to free files after that is a warning.
 `prepare --json-progress` reports what it did last as
@@ -169,18 +167,18 @@ until a link is gone, and a failure to free files after that is a warning.
 `hub.Repository.download` first removes the partial files
 (`<blob>.<random>.incomplete`) killed downloads left in the repository's blobs
 folder, of any blob, each under huggingface_hub's lock on its blob, and
-`install/cached.py`, which the desktop app runs as it launches, removes them in
-every repository's: the app's Cancel and Quit kill a download, of a model that
+`install/cached.py` removes them in
+every repository's: a killed download may be of a model that
 may never download again, whose finished files stay for its next download to
 go on from. Front ends
-such as the desktop app run `install/models.py --model ID prepare
+run `install/models.py --model ID prepare
 --json-progress`, with which each download also reports its progress as JSON
 lines on stdout, `{"event": "download", "repo": REPO, "done": BYTES, "total":
 BYTES}`: done 0 first, at most four a second as the bytes received grow (what
 the network has brought or what the Hub cache holds, whichever is more), and
 done equal to total once it succeeds. A failed `prepare`, with or without the
 flag, ends with `{"event": "error", "kind": KIND, "message": TEXT}` on stdout,
-which the app words by its kind and `splash serve` records as its start's
+which a front end words by its kind and `splash serve` records as its start's
 failure. It is an interface between Splash's front ends and its installer, not
 a public one.
 
@@ -190,14 +188,14 @@ its own (`hub._interruptible`) and Ctrl+C or SIGTERM stops the installer
 within a fraction of a second: it unwinds its temporary files, its
 `splash-target-*` folder in `$TMPDIR` among them, and ends without waiting
 for those threads (a launcher that takes the stop passes it on as SIGTERM and
-kills an installer still running 2 s later), and the repository's next download, or the desktop app's
-next launch, removes the partial files they leave. A launcher run without writing bytecode (`-B` or
+kills an installer still running 2 s later), and the repository's next download, or
+`install/cached.py`, removes the partial files they leave. A launcher run without writing bytecode (`-B` or
 `PYTHONDONTWRITEBYTECODE`) sets `PYTHONDONTWRITEBYTECODE=1` in its environment
 before `serve` starts anything, so the installer and the server write none
 either, nor do the server's PDF workers, which start with `-B` and no
-environment, and a packaged runtime inside a signed app gains no bytecode
+environment, and a packaged runtime gains no bytecode
 beside what it ships. A packaged launcher, which the `splash` commands start
-with `-s` and the app with `-I`, sets `PYTHONNOUSERSITE=1` there too: the
+with `-s`, sets `PYTHONNOUSERSITE=1` there too: the
 bundled Python would read the user's site-packages ahead of the packages the
 runtime pins. The agents the agent commands start do not inherit it.
 
@@ -247,7 +245,7 @@ which revision it was installed for. Only files
 downloaded before are available, which is enough to rebuild a damaged or
 deleted assembly. `install/cached.py` installs this way every model the Hub
 cache holds whole that Splash serves, leaving out what the installer refuses,
-for the desktop app to offer: a GGUF by the ID `install/suggested-models.tsv`
+for a front end to offer: a GGUF by the ID `install/suggested-models.tsv`
 gives it, or else by its folder or by its name past the model's,
 `MODEL-VARIANT.gguf` as `OWNER/MODEL-GGUF:VARIANT`, an ID that selects it from
 the Hub's listing too. The installer never rewrites upstream files.
@@ -1304,7 +1302,7 @@ running, ends at once, and its kernels are created after it.
 Warming says how many of all have ended, as the warm-up begins and as each
 step ends ([Native protocol](#native-protocol)); the server prints each
 (`Warming up · 3 of 11 steps`) and writes it to its serve record, from which
-the app shows the start's progress and why it can take long. The steps count
+a front end shows the start's progress and why it can take long. The steps count
 commands, not time; the first start after an update, which creates every
 pipeline, spent 56 s before Ready for the 27B and 145 s for Flint on a 48 GB
 M5 Pro, where later starts take about 14 s.
@@ -2379,8 +2377,7 @@ calibration: that start runs the GPU alone, and the log says what the next
 start does. A start with `--recalibrate-ane` reads no record: it
 calibrates as a first start does and replaces the record with what it finds,
 its refusals counted from none; no gain leaves the record as it was. A start
-that two refusals leave on the GPU alone names it in its warning, beside the
-app's Recalibrate Neural Engine setting, which passes it.
+that two refusals leave on the GPU alone names it in its warning.
 Across many starts over hours of prefill on those three Macs the timings chose
 the same units within their noise, while timing every start cost 3-8 s, and a
 start whose timings strayed could change the share, each share compiling a
@@ -4353,8 +4350,7 @@ and 1% longer, and at 70% and 45% on the Studio, whose commands took 8% and 11%
 longer (over the sustained decode, 72% and 48%). Every share gave the same
 tokens.
 
-The engine and the server refuse a share below 50, and the app offers 100, 75
-and 50 alone (High Performance, Balanced, Power Saver). Below 50 each command owes more than its
+The engine and the server refuse a share below 50. Below 50 each command owes more than its
 own time, nine times at 10, and the share buys less: at 10 the GPU idled so
 long before each command that it took 23% (MacBook Pro) and 41% (Studio)
 longer, and 10 decoded at 8% and 7% of the speed at 100. A request cancelled
@@ -4962,7 +4958,7 @@ tier in a 25-minute churn run on an M5 Max. A write that finds the volume full
 anyway only reports it: its file goes on, and the engine shrinks to the limit
 of the volume's reading asked after it. If the volume still shows room above the
 floor, the write met a limit the measure cannot see, such as a volume quota or a
-disk image whose host is full, or the volume filled and freed again; after a
+virtual disk whose host is full, or the volume filled and freed again; after a
 second such write the tier keeps within what it holds, with one log line, while
 serving continues. A volume that returns no blocks (`F_PUNCHHOLE` fails, as on
 HFS+ and exFAT, which keep no holes at all) keeps in each slot whatever an
@@ -5106,7 +5102,7 @@ An engine sends Warming once it holds its weights, with the steps of its
 warm-up done of all, and again as each step ends
 ([Warmup and pipelines](#warmup-and-pipelines)), then its Ready event when the
 warm-up is done; the server prints the first engine's Warming and writes it to
-its serve record, where the app shows it as the start's Warming up step and
+its serve record, from which a front end shows the start's Warming up step and
 its progress. A relaunched engine's Warming goes no further: its warm-up is
 part of the recovery, which the record names as one phase from the failure
 on ([serve record](server.md#serve-record)).
@@ -5119,7 +5115,7 @@ command line, so a start that fails before Ready, as when `--max-context`
 exceeds what the model or its budget holds, writes its report to stderr,
 sends a StartFailed event in its place and exits. A start whose server has
 gone, which closes its input, stops as on a stop signal. StartFailed classes the
-failure for the server's restart policy and the app's words: host memory, a
+failure for the server's restart policy and a front end's words: host memory, a
 driver allocation, the memory budget or the context the plan holds (with what
 the start needed against what it had, and whether this Mac, `--max-memory` or
 the SSD cache's room bounded it), configuration, the model's files, the
@@ -5139,8 +5135,7 @@ the 30 s loop step (a frame waits at most one step to be read, and a status
 request is answered within it), the 6 s flush of a clean stop, the 15 s from
 a stop signal to the engine's exit, the 60 s probation of a start, and the
 30 s a start waits for memory the host or Metal refused. The server mirrors
-the ones it times the engine by (`server/protocol.py` `SUPERVISION`), the app
-the stop budget, and `protocol_golden.txt` pins every copy; the server derives
+the ones it times the engine by (`server/protocol.py` `SUPERVISION`), and `protocol_golden.txt` pins every copy; the server derives
 each of its thresholds from them in `server/supervision.py`.
 
 ## Failures and crash traces

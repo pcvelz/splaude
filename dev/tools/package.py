@@ -128,7 +128,7 @@ SMOKE_IMPORTS = (
 
 def archive_name(version, macos_min):
     """The release archive's name without its suffix. It names the major macOS
-    the runtime is built for (26 for 26.4), as the formula and the cask do."""
+    the runtime is built for (26 for 26.4), as the formula does."""
     return f"splash-{version}-arm64-macos{macos_min.split('.')[0]}"
 
 
@@ -180,7 +180,7 @@ def build_runtime(destination, version, checkout=None):
     """Build the complete runtime in destination, an empty directory: the
     files stage_runtime copies, with checkout, and the standalone Python with
     install/requirements.txt, smoke-tested in place, and its bytecode. The
-    release archive and Splash.app (package_app.py) ship this tree as it is:
+    release archive ships this tree as it is:
     it holds no console script, and the runtime, which runs with
     PYTHONDONTWRITEBYTECODE=1, writes nothing into it."""
     distribution = python_distribution()
@@ -237,7 +237,7 @@ def build_runtime(destination, version, checkout=None):
             entry.unlink()
     # The bytecode the distribution ships and pip's run writes goes, and all
     # of it is compiled anew: the runtime writes none, so without it every
-    # process the app starts compiled what it imported (the 1.7.0 runtime on
+    # process started compiled what it imported (the 1.7.0 runtime on
     # the M5 Max Studio: `launcher.py --version` 170 ms, 47 ms with it; the
     # server's imports at each start 1.14 s, 0.53 s). The runtime is signed
     # and its sources never change, so a check of them at each import buys
@@ -355,9 +355,8 @@ def main(argv=None):
 
     # The commit the archive is built from and whether its checkout was clean,
     # untracked files included, which the Makefile's wildcards build, whatever
-    # status.showUntrackedFiles says: make release-app carries only an archive
-    # built from a clean checkout of the commit it makes the app of
-    # (release_app.command_line).
+    # status.showUntrackedFiles says: a release carries only an archive built
+    # from a clean checkout of its commit.
     checkout = {
         "commit": git("rev-parse", "HEAD"),
         "clean": not git("status", "--porcelain", "--untracked-files=normal"),

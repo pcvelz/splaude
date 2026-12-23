@@ -137,7 +137,7 @@ CONCRETE_MODEL_HEADERS = (
 # exposes no model internals; ANE programs run on Metal's buffers; kernels
 # are the shaders and their ABI headers.
 LAYERS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
-    ("frontend", ("server/", "splash", "install/", "app/"), ()),
+    ("frontend", ("server/", "splash", "install/"), ()),
     ("startup", ("runtime/main.mm",), ("engine assembly", "engine", "shared")),
     (
         "engine assembly",

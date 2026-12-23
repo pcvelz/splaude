@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="162 172 700 700">
-  <!-- Splash's mark, as app/AppIcon.icon/Assets/mark.svg draws it: the icon's aqua, deepened on a light ground. -->
+  <!-- Splash's mark: the icon's aqua, deepened on a light ground. -->
   <style>
     .line { fill: none; stroke: #0E9A96; stroke-width: 76; stroke-linecap: round }
     .drop { fill: #0E9A96 }

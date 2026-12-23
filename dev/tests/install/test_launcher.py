@@ -4,7 +4,6 @@ import fcntl
 import io
 import json
 import os
-import re
 import select
 import signal
 import socket
@@ -652,37 +651,6 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 launcher.parse_args(["serve", "--help"])
         self.assertIn("SPLASH_PORT or 8123", " ".join(output.getvalue().split()))
-
-    def test_the_apps_launch_options_are_the_serve_options(self):
-        # The desktop app offers every option of splash serve but those of one
-        # model, those it sets itself and the effort of every request.
-        # Check the app's table (LaunchOption.all, docs/package.md) both ways.
-        # A removed flag would fail every start, and a new one would never show.
-        with (
-            mock.patch("sys.stdout", io.StringIO()) as output,
-            self.assertRaises(SystemExit),
-        ):
-            launcher.parse_args(["serve", "--help"])
-        flags = set(re.findall(r"(?m)^  (--[a-z0-9-]+)", output.getvalue())) - {
-            "--help",
-            "--model",
-            "--model-dir",
-            "--offline",
-            "--revision",
-            "--draft-model",
-            "--draft-revision",
-            "--mmproj",
-            "--lora",
-            "--ple",
-            "--chat-template-file",
-            "--reasoning-effort",
-        }
-        self.assertIn("--max-memory", flags)
-        table = Path(launcher.__file__).resolve().parents[1] / (
-            "app/Sources/Splash/Preferences.swift"
-        )
-        options = set(re.findall(r'flag: "(--[a-z0-9-]+)"', table.read_text()))
-        self.assertEqual(options, flags)
 
     def test_distinct_ports_have_independent_locks_and_same_port_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary, socket.socket() as listener:

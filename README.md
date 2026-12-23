@@ -117,6 +117,7 @@ that model's exact shape.
 | Ornith-1.5-122B | `unsloth/Ornith-1.5-122B-GGUF:UD-Q4_K_XL` |
 | Flint | `unsloth/flint-GGUF:UD-Q4_K_XL` |
 | Inkling-2-Mini | `unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M` |
+| Muse-Glimmer-1.5-30B | `meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K` |
 
 Qwen3.8-27B includes Ternary Bonsai 2 and 2.5, with vision:
 `prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0` (7.2 GB).
@@ -132,7 +133,7 @@ time with `--lora DIR` ([LoRA adapters](docs/models.md#lora-adapters)).
 ## Performance
 
 Speed bars: Splaude (Splash + Claude Code) vs plain llama.cpp, same model and
-weights (Qwen3.8-27B UD-Q4_K_XL). Details: [comparison](docs/claude-code-benchmarks.md).
+weights (Qwen3.8-27B UD-Q4_K_XL), measured on Splash 1.4.0 (2026-10-21). Details: [comparison](docs/claude-code-benchmarks.md).
 
 ### Decode speed
 
@@ -169,21 +170,23 @@ using from the SSD.
 
 ## What Splaude adds
 
-Every option is off unless you set it, so without them Splaude behaves like Splash.
+Every option is off unless you set it. Splaude also has faster Q6_K decoding: 11 to 13% less GPU time per decode step at one to four requests.
 
 **For Claude Code**
 
 | Option | What it does | Upstream |
 |---|---|---|
 | `--accept-any-model` | Serves every model name Claude Code asks for, including its title and summary requests, with the loaded model. | Splaude only |
+| `--keep-replies` | Keeps a reply's last state so a memory reclaim writes it to the SSD cache instead of dropping it. | Splaude only |
+| `--hold-replies DURATION` | Also holds that state for a while, so reclaims take other states first. Implies `--keep-replies`. | Splaude only |
 
 **For supervisors and proxies**
 
 | Option | What it does | Upstream |
 |---|---|---|
-| `--engine-failure exit` | Exit when the engine fails, so the supervisor restarts it. | [#617](https://github.com/incoai/splash/pull/617) |
-| `--spawn-guard COMMAND` | Run a check before every engine start. | [#637](https://github.com/incoai/splash/pull/637) |
-| `--llama-cpp-compat` | llama.cpp-style `/slots`, `/props` and `id_slot`, for proxies such as [llama-swap](https://github.com/pcvelz/llama-swap-macos-extended). | [#638](https://github.com/incoai/splash/pull/638) |
+| `--engine-failure exit` | Exit when the engine fails, so the supervisor restarts it. | Splaude only |
+| `--spawn-guard COMMAND` | Run a check before every engine start. | Splaude only |
+| `--llama-cpp-compat` | llama.cpp-style `/slots`, `/props` and `id_slot`, for proxies such as [llama-swap](https://github.com/pcvelz/llama-swap-macos-extended). | Splaude only |
 | `-m` / `--model-file PATH` | Report which model file is served. | Splaude only |
 | (relaunch) | A new engine starts only after the old one exits. | merged, [#616](https://github.com/incoai/splash/pull/616) |
 
@@ -199,7 +202,7 @@ Splaude is Splash with the options above, so everything else in Splash applies
 unchanged: [API](docs/api.md), [settings](docs/server.md),
 [performance](docs/performance.md), [how it works](https://inco.ai/blog/splash/).
 
-- [What’s new in Splash 1.9.1](docs/release-notes/1.9.1.md)
+- [What's new in Splaude 1.10.1](https://github.com/pcvelz/splaude/releases/tag/1.10.1)
 - [Documentation](docs/README.md): configuration, API, internals, building, and testing.
 - [Issues and feedback](https://github.com/incoai/splash/issues)
 

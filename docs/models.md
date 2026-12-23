@@ -148,11 +148,7 @@ A model ID with `--revision`, `--language-only`, a draft repository in
 `--draft-model` or `--draft-revision` has a separate installation. With
 `--offline`, a local draft directory or [LoRA adapter](#lora-adapters)
 can reuse the installed target without replacing it. A full installation
-can also serve text only with these overrides. The app downloads and
-updates a model with Text only on as its `--language-only` installation, and
-lists the model installed so alone as it lists one installed without it;
-deleting it in the app removes every installation of the model.
-
+can also serve text only with these overrides.
 ## MLX targets
 
 A safetensors target's config names its quantization: MLX's `quantization`
@@ -228,7 +224,7 @@ Flint's sinks (`self_attn.softmax_offset`) widen to the F32 its GGUF holds, its
 leading layers' FFN is dense and its shared expert, two routed experts wide and
 ungated, runs as two slices.
 
-For long reasoning on Qwen4-35B-A3B we recommend its GGUF, and the app
+For long reasoning on Qwen4-35B-A3B we recommend its GGUF, and Splaude
 suggests it on every Mac it suggests Qwen4-35B-A3B on:
 `unsloth/Qwen4-35B-A3B-GGUF:UD-Q2_K_XL` from 16 GB and
 `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M` from 24 GB
@@ -801,7 +797,7 @@ table, or of several the BF16 one, which ISTA-DASLab quantized their builds
 against and recommend, else the Q8_0 one. `:VARIANT-ngram-TYPE` takes the
 table of that type, such as `:IQ3_XXS-ngram-Q8_0` for a small disk: the
 listing of targets names each target's size and the tables', and the line
-naming the selection the other tables' IDs and sizes. The app's scan of the
+naming the selection the other tables' IDs and sizes. The scan of the
 Hub cache (`install/cached.py`) takes an installation by either ID as the
 model's. An installation keeps the table it links when a start installs a
 new commit or assembles it again, also where it no longer verifies (its
@@ -1005,7 +1001,7 @@ model check of its headers reports both (`weight_bytes` beside
 automatic budget (`memory_budget_bytes`: 26.0 GiB on a 36 GB Mac, 35.5 GiB
 on a 48 GB one, 49.5 GiB on a 64 GB one). Where the weights as stored take more than
 that budget, the installer says so before any download: where they fit it
-under `auto`, naming `--weights auto` (the app's Weights: Auto), as stored a
+under `auto`, naming `--weights auto`, as stored a
 MoE model's routed experts would stream from the SSD, twice Q8_0's bytes at
 every step, and a dense model would not load; where they take more than it
 either way, as Qwen3.8-27B's BF16 release (50.5 GiB, 27.8 GiB under `auto`)
@@ -1121,7 +1117,7 @@ and [local files](#local-model-files) prepared. Its line names it, and how the
 family's own is had: a later start that reaches the Hub, for a new
 installation; `hf download` of the family's own, for local files; nothing, at
 a target commit (`--revision`), whose installation never asks for its draft
-again. `install/cached.py` prints nothing; the app's notice says it. Without a
+again. `install/cached.py` prints nothing. Without a
 former draft, the family's own is refused as before, and `--draft-model` has
 none standing in. A 40-hex `--draft-revision` without `--draft-model` is a
 commit of the family's draft or of a former one, as 1.7.8's of Qwen4-35B-A3B
@@ -1129,10 +1125,7 @@ named RadixArk's: a new installation looks for it in each in turn, and one that
 records it asks for no draft. An installation of a former draft moves to the
 family's own at a start that asks the Hub for its draft, fetching it, as from
 any other draft; one started without the Hub, or at a target commit
-(`--revision`), keeps the draft it has. The app, whose starts ask the Hub
-nothing about the model, offers Update, its check for updates, where the
-installation a start serves by Text only as set has a former draft.
-
+(`--revision`), keeps the draft it has.
 A draft's `config.json` states its layers, intermediate size, rotary base and
 the target layers whose rows it reads (`dflash_config.target_layer_ids`,
 ascending, at most eight); its hidden size, vocabulary and mask token are its
@@ -1503,8 +1496,7 @@ repository as `OWNER/REPO:FOLDER` (such as
 server fetches into the Hub cache when it starts, unless `HF_HUB_OFFLINE` is
 set (`--offline`): an offline start serves the folder the cache holds, which
 `install/models.py prepare --loop-adapter OWNER/REPO:FOLDER` fetches ahead of
-it, taking one the cache holds without the Hub. The app's starts, offline,
-run that first, so a start with Loop downloads the adapter once, and its log
+it, taking one the cache holds without the Hub. The start's log
 names the adapter and its passes (`Loop adapter · OWNER/REPO:FOLDER, N
 passes`). A folder holds the two files as
 [Looped-Qwen4-35B-A3B](https://huggingface.co/sliderforthewin/Looped-Qwen4-35B-A3B)
@@ -1971,11 +1963,6 @@ upstream fixtures are in `dev/tests/fixtures/chat_templates/`.
 
 ## Custom chat templates
 
-On the Mac app's Server screen, right-click the model (or hover over its row
-and click **…**) and select **Choose Chat Template…**. Pick a Jinja file.
-The change takes effect the next time that model starts. To switch back,
-open the same menu and select **Chat Template → Use Default Chat Template**.
-
 `--chat-template-file FILE`, of `splash serve` or the server, names a UTF-8
 Jinja file that every request renders with, in place of every template the
 tokenizer defines, `tool_use` included; without it, the tokenizer's templates
@@ -2308,10 +2295,9 @@ every start.
 
 `splash serve --lora DIR` applies one PEFT adapter to a Hub or local target.
 Pass a local directory containing `adapter_config.json` and
-`adapter_model.safetensors`. The [desktop app](package.md) can also fetch
-these files from Hugging Face. Use an adapter trained for the selected target.
+`adapter_model.safetensors`. Use an adapter trained for the selected target.
 
-The app keeps a record of each downloaded adapter or draft by Hub commit.
+Each downloaded adapter or draft is recorded by Hub commit.
 A complete download works offline. If a file goes missing or fails validation,
 download the component again while online. As long as the local Hub cache
 still points to the same commit for `main`, Splash repairs that commit,

@@ -7,10 +7,7 @@ make install test-real test-http-real MODEL=mlx-community/Qwen3.8-27B-4bit
 
 `make check` needs no model weights, but it runs the Metal tests, so it needs a
 Mac that Splash supports: it runs the source checks, `check-native-cpu`,
-`check-native-metal`, `check-native-build`, the Python checks and `check-app`,
-the desktop app's tests (`swift test --package-path app --no-parallel`), one
-at a time, as a test that pumps the main thread holds every other main-actor
-test and the app's own tasks until it returns. `make
+`check-native-metal`, `check-native-build` and the Python checks. `make
 check-native-cpu` builds production and runs native CPU tests without a GPU;
 `make check-native-metal` requires a supported Metal device and runs the kernel
 tests under shader validation, then `test-sanitizers-metal`. Without validation
@@ -45,8 +42,8 @@ not see two arguments of a dispatch, or two entries of its table of addresses,
 that are bound to the same memory. Bind none to memory that the kernel writes
 through another, unless the kernel does not use it.
 
-Hosted CI runs the CPU checks and `check-native-build` in one job,
-`check-app` in another and `test-sanitizers` in four beside them, a part
+Hosted CI runs the CPU checks and `check-native-build` in one job
+and `test-sanitizers` in four beside it, a part
 each (`test-sanitizers-asan`, `test-sanitizers-tsan`,
 `test-sanitizers-engine-sim-tsan` and `test-sanitizers-cache-property-tsan`).
 `make test-sanitizers` runs the CPU tests that start threads, the control
@@ -69,8 +66,7 @@ also fails when a workflow under `.github/workflows` names a Hugging Face token
 (`HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` or a `secrets.HF_*` secret): CI installs
 public models alone and never receives one.
 
-The native tests are in `dev/tests/engine` and the desktop app's in
-`app/Tests`; each Python test is in the directory of what it tests:
+The native tests are in `dev/tests/engine`; each Python test is in the directory of what it tests:
 `dev/tests/server`, `dev/tests/install` (launcher, client configuration and
 model installation) or `dev/tests/tools` (`dev/tools`, `dev/benchmarks`, the
 Makefiles and the real-model harnesses).
@@ -756,7 +752,7 @@ refuses any output directory that resolves, through whatever symlinks, into
 `--persistent-cache` among the server's arguments without a `--cache-dir`,
 each whole or by a prefix, which the server's parser takes for it: in the
 user's default root a run's cache shares the root's size limit with every
-other Splash cache of the user's, the app's among them, and evicts their
+other Splash cache of the user's, and evicts their
 idle namespaces, so a run, on a shared Mac above all, keeps its persistent
 cache in a directory of its own.
 

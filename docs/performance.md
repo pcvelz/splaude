@@ -86,7 +86,7 @@ starts, with its vision tower loaded and its experts, 10.2 GiB, all in memory;
 prose answers decoded at 53 to 59 tokens a second, and a 2,890-token prompt
 prefilled in 2.6 s.
 
-`Qwen4-35B-A3B-GGUF:UD-Q4_K_M`, the desktop app's recommended model from 24 GB
+`Qwen4-35B-A3B-GGUF:UD-Q4_K_M`, the recommended model from 24 GB
 Macs up, serves on them too: its routed experts and its 11.5 GB PLE table
 stream from the SSD (`--expert-memory` and `--ple-memory` auto), so it decodes
 more slowly than on a Mac of 36 GB or more.
@@ -133,9 +133,9 @@ for the workloads, memory pressure, SSD settings and limitations, and
 
 ## Smaller GGUFs on 16 GB Macs
 
-Measured on a 16 GB M4 Mac mini (10-core GPU), each model started as the
-desktop app starts it, with four requests, its vision projector and its
-DFlash2 draft, and with the desktop app and other apps closed. Its Metal
+Measured on a 16 GB M4 Mac mini (10-core GPU), each model started with
+four requests, its vision projector and its
+DFlash2 draft, and with other apps closed. Its Metal
 budget is 10.84 GiB, so the routed experts a model does not hold stream from
 the SSD:
 
@@ -153,7 +153,7 @@ token after 6.8 s on Qwen3.6-35B-A3B and 13 to 14 s on Inkling-2-Mini. Of two
 requests at once, Qwen3.6-35B-A3B's second waited 11 s for memory macOS had to
 spare and ran after the first, while Inkling-2-Mini's ran together at about 15
 tokens a second each. Inkling-2-Mini's UD-IQ3_XXS holds 37% of its experts
-there and decoded at 16 tokens a second, so the desktop app suggests
+there and decoded at 16 tokens a second, so Splaude suggests
 UD-Q2_K_XL on 16 GB Macs and UD-IQ3_XXS from 24 GB, below the 36 GB from which
 it suggests UD-Q4_K_M.
 
@@ -165,5 +165,5 @@ ran together at 8 to 10 tokens a second each. Planning its expert store beside
 the whole window's floors rather than 64K tokens' costs it about 30% of its
 decode on 16 GB Macs: on an earlier build that sized the store for 64K tokens
 it held 23% of its experts and decoded at 25 tokens a second. On that build
-UD-Q4_K_M held 12% and decoded at 11 to 12 tokens a second, so the desktop app
+UD-Q4_K_M held 12% and decoded at 11 to 12 tokens a second, so Splaude
 suggests UD-Q2_K_XL on 16 GB Macs and UD-Q4_K_M from 24 GB.

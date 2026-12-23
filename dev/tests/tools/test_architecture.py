@@ -493,9 +493,9 @@ class ArchitectureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             subprocess.run(["git", "init", "-q", str(root)], check=True)
-            for directory in ("server", "install", "app/Sources/Splash", "app/.build"):
+            for directory in ("server", "install/.build"):
                 (root / directory).mkdir(parents=True)
-            (root / ".gitignore").write_text("app/.build/\n")
+            (root / ".gitignore").write_text("install/.build/\n")
             (root / "runtime").mkdir()
             (root / "runtime/Supervision.hpp").write_text("")
             # Prose may cite the runtime, and an ignored build is no source.
@@ -504,11 +504,9 @@ class ArchitectureTests(unittest.TestCase):
                 "# runtime/Supervision.hpp owns the stop budget.\n"
                 'LOCKS = "build/runtime"\n'
             )
-            (root / "app/Sources/Splash/Runtime.swift").write_text(
-                "// runtime/Supervision.hpp `kStop`\n"
-                'let locks = root.appending(path: "build/runtime")\n'
+            (root / "install/.build/Bridge.h").write_text(
+                '#include "engine/Engine.hpp"\n'
             )
-            (root / "app/.build/Bridge.h").write_text('#include "engine/Engine.hpp"\n')
             with mock.patch.object(check_architecture, "ROOT", root):
                 self.assertEqual(check_architecture.check_frontend(), [])
                 for name, text, target, path in (
@@ -529,18 +527,6 @@ class ArchitectureTests(unittest.TestCase):
                         "# Builds the server.\nclang++ -c runtime/engine/Engine.cpp\n",
                         "engine",
                         "engine/Engine.cpp",
-                    ),
-                    (
-                        "app/Package.swift",
-                        '.target(name: "Engine", path: "../runtime/engine")\n',
-                        "engine",
-                        "engine",
-                    ),
-                    (
-                        "app/Sources/Splash/Bridge.h",
-                        '#include "model/Model.hpp"\n',
-                        "model interface",
-                        "model/Model.hpp",
                     ),
                 ):
                     with self.subTest(source=name):

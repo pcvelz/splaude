@@ -89,8 +89,7 @@ class PackageTests(unittest.TestCase):
                             self.assertNotIn(b"hf_testcredential", content)
 
     def test_the_archive_records_the_checkout_it_is_built_from(self):
-        # Its commit and whether it was clean, which make release-app checks
-        # of the archive it carries: one built with an edit, since stashed,
+        # Its commit and whether it was clean, which a release goes by: one built with an edit, since stashed,
         # or with an untracked source the build takes (the Makefile's
         # wildcards), whatever git's configuration hides of them, is not
         # taken for its commit's.
@@ -281,8 +280,7 @@ class PackageTests(unittest.TestCase):
             )
 
     def test_runtime_keeps_the_interpreter_no_script_and_its_own_bytecode(self):
-        # The release archive and Splash.app ship the stage as it is: neither
-        # filters it, and the app's signature seals it.
+        # The release archive ships the stage as it is, unfiltered.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"
             stage = Path(temporary) / "stage"

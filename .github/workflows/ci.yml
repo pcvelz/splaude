@@ -64,20 +64,6 @@ jobs:
       - name: Run the CPU runtime checks
         run: make check-native-cpu PYTHON_CANDIDATES="$(brew --prefix python@3.13)/bin/python3.13"
 
-  # The app's tests share no build with the engine's; SwiftTerm, a package the
-  # app takes, compiles Metal shaders.
-  app-check:
-    name: Desktop app
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: blacksmith-6vcpu-macos-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install the Metal toolchain
-        uses: ./.github/actions/metal-toolchain
-      - name: Test the desktop app
-        run: make check-app
-
   sanitizers:
     name: Native sanitizers (${{ matrix.title }})
     if: ${{ !github.event.pull_request.draft }}
