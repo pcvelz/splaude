@@ -1373,9 +1373,11 @@ void ggufCoreLaws() {
       }
 }
 
-// What a staged decode dispatch's pipeline stores of its sums
-// (GGUF_CONSTANT_DECODE_EPILOGUE); plain for a dispatch without that constant.
+// What a decode dispatch of one tensor stores of its sums: the register tile's from its parameters, the staged
+// tile's from its pipeline's constant (GGUF_CONSTANT_DECODE_EPILOGUE), plain without one.
 uint32_t decodeEpilogue(const metal::ComputeDispatch &dispatch) {
+  if (dispatch.pipelineName.starts_with("gguf_decode_sg_"))
+    return static_cast<const GgufDecodeParams *>(dispatch.bytes.front().data)->epilogue;
   return dispatch.constants.size() > GGUF_CONSTANT_DECODE_EPILOGUE ? dispatch.constants[GGUF_CONSTANT_DECODE_EPILOGUE]
                                                                    : GGUF_DECODE_PLAIN;
 }
@@ -1738,8 +1740,9 @@ void ggufProjectionMatrix(metal::MetalBackend &backend) {
     require(offsets == std::vector<uint32_t>{0, 2560},
             "an fp32 projection of two tensors did not run " + kernel + " into each one's columns");
   }
-  // What each dispatch of one tensor stores is its pipeline's constant on both decode tiles: the sum, with the residual,
-  // and of a gate/up pair the gate's sum, then the up value times silu of it.
+  // What each dispatch of one tensor stores, on both decode tiles: the sum, with the residual, and of a gate/up pair
+  // the gate's sum, then the up value times silu of it. The register tile's pipelines take no function constant, which
+  // slows the code of its formats with a coefficient per 16 inputs.
   const Projection up(5120, 17408, BlockWeights{{segment(5120, 0)}});
   const auto bound = [&](const LinearPlan &each) {
     const LinearScratchSize size = each.scratchSize();
@@ -1759,8 +1762,11 @@ void ggufProjectionMatrix(metal::MetalBackend &backend) {
       metal::CommandGraph graph;
       (void)linear.add(graph, bound(each), up, each, epilogue == LinearEpilogue::GateUp ? &matching : nullptr);
       std::vector<uint32_t> constants;
-      for (const metal::ComputeDispatch &dispatch : graph.dispatches())
+      for (const metal::ComputeDispatch &dispatch : graph.dispatches()) {
         if (dispatch.pipelineName.starts_with("gguf_decode_")) constants.push_back(decodeEpilogue(dispatch));
+        require(!dispatch.pipelineName.starts_with("gguf_decode_sg_") || dispatch.constants.empty(),
+                std::string(dispatch.pipelineName) + " was specialized");
+      }
       require(constants == stores, std::string(tile == LinearTile::GgufStaged ? "staged" : "register") +
                                        " dispatches of epilogue " + std::to_string(unsigned(epilogue)) +
                                        " do not store what it asks");

@@ -41,20 +41,26 @@
 //   ascending, the last repeated past them;
 // - GGUF_CONSTANT_INT8_ROW_GROUPS: the row groups of an int8 rotation's rows
 //   and of the int8 fused tile's (ops::int8RowGroups);
-// - GGUF_CONSTANT_DECODE_EPILOGUE: what a decode dispatch of one tensor stores
-//   of its sums, one of GGUF_DECODE_* below.
+// - GGUF_CONSTANT_DECODE_EPILOGUE: what a staged decode dispatch of one tensor
+//   stores of its sums, one of GGUF_DECODE_* below.
 #define GGUF_CONSTANT_FORMAT0 0
 #define GGUF_CONSTANT_FORMAT1 1
 #define GGUF_CONSTANT_FORMAT2 2
 #define GGUF_CONSTANT_INT8_ROW_GROUPS 3
 #define GGUF_CONSTANT_DECODE_EPILOGUE 4
-// What a staged or register decode dispatch of one tensor stores of its sums
-// (GGUF_CONSTANT_DECODE_EPILOGUE of its pipeline: gguf_decode_<format>_m<rows>,
-// gguf_decode_sg_<format>_l<lanes>): bf16 of the sum, of the sum plus the
-// residual, or of its bf16 value times silu of the gate, or the sum itself in
-// fp32 rows (the logits). The function holds all four, which a function each
-// would repeat the tile for: 29 KB a format and height of the staged tile,
-// 12 KB a format and lane count of the register tile.
+// What a staged or register decode dispatch of one tensor stores of its sums:
+// bf16 of the sum, of the sum plus the residual, or of its bf16 value times
+// silu of the gate, the sum itself in fp32 rows (the logits), or, on the
+// register tile, a hyper-connection low step into the next plan's table. One
+// function holds them, which a function each would repeat the tile for: 29 KB a
+// format and height of the staged tile, 12 KB a format and lane count of the
+// register tile. The staged tile's pipeline takes the choice as a constant
+// (GGUF_CONSTANT_DECODE_EPILOGUE: gguf_decode_<format>_m<rows>), the register
+// tile's plain kernel from its parameters (GgufDecodeParams::epilogue:
+// gguf_decode_sg_<format>_l<lanes>): a register kernel of one tensor that so
+// much as names a function constant compiles to slower code for the formats
+// with a coefficient per 16 inputs, Q6_K's four lanes to 2.2 times the time on
+// a 20-core M4 Pro.
 #define GGUF_DECODE_PLAIN 0u
 #define GGUF_DECODE_RESIDUAL 1u
 #define GGUF_DECODE_UP_WITH_GATE 2u
@@ -285,8 +291,9 @@ struct GgufDecodeParams {
   uint32_t out_offset;  // first destination column of the tensor
   uint32_t spread;      // staged tile: 1 = each column tile starts its K walk at its own step, 0 = lockstep;
                         // the hyper-connection mix (_u): 1 = it writes the next plan's table
+  uint32_t epilogue = 0;  // register tile: what it stores of its sums, one of GGUF_DECODE_*
 };
-static_assert(sizeof(GgufDecodeParams) == 20, "GGUF decode parameters are 20 bytes on both sides");
+static_assert(sizeof(GgufDecodeParams) == 24, "GGUF decode parameters are 24 bytes on both sides");
 
 // Decode of a fused projection: up to three column segments of any formats in
 // one dispatch, tiles in segment order.

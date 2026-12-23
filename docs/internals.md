@@ -1589,9 +1589,12 @@ with the silu gate, `l` a hyper-connection mix's low step and `u` its up project
 average, with `_f32` where it writes fp32 rows. The column tile's are `gguf_column_<e>`, the matrix
 tile's `gguf_matrix_<e>_<m16|m32|w32>` and the prefill tile's `gguf_prefill_<format>_<e>`, on the
 shared stage `gguf_prefill_shared_<format>_<e>`. The staged decode ones are
-`gguf_decode_<format>_m<rows>` and the register ones `gguf_decode_sg_<format>_l<lanes>`, whose
-pipelines take their epilogue, or the logits' fp32 rows, as a function constant
-(`GGUF_CONSTANT_DECODE_EPILOGUE`), so that the library holds each tile once. Gate and up run in one pass as
+`gguf_decode_<format>_m<rows>` and the register ones `gguf_decode_sg_<format>_l<lanes>`. One kernel
+stores each epilogue and the logits' fp32 rows, so that the library holds each tile once: the staged
+pipelines take the choice as a function constant (`GGUF_CONSTANT_DECODE_EPILOGUE`), the register
+kernels of one tensor from their parameters, because one that names a function constant compiles to
+slower code for the formats with a coefficient per 16 inputs (Q6_K's four lanes: 2.2 times the time
+on a 20-core M4 Pro). Gate and up run in one pass as
 `gguf_column_gate_up` and, PQ2_0's, `gguf_decode_pq20_m<rows>_gate_up`, the experts' as
 `moe_expert_gguf_m<rows>_gate_up`, with their down pass `moe_expert_gguf_m<rows>_down`, and on the
 matrix tile as `moe_expert_gguf_matrix_*`. The fused projections run `gguf_column_fused`,

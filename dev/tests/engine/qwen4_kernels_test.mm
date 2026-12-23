@@ -812,6 +812,13 @@ void hyperRegisterTest(MetalBackend &backend, bool exact) {
   };
   const MetalBuffer normalized = upload(backend, bf16s(randoms(rng, uint64_t{kMostRows} * kWidth, 1.0f)));
   const MetalBuffer lowRows = upload(backend, bf16s(randoms(rng, uint64_t{kMostRows} * kLow, 1.0f)));
+  // The register kernels of one tensor take no function constant (GgufDecodeParams::epilogue).
+  const auto specialized = [](const CommandGraph &graph) {
+    return std::any_of(graph.dispatches().begin(), graph.dispatches().end(),
+                       [](const splash::metal::ComputeDispatch &dispatch) {
+      return dispatch.pipelineName.starts_with("gguf_decode_sg_") && !dispatch.constants.empty();
+    });
+  };
   bool ok = true;
   uint32_t runs = 0, formats = 0;
   for (uint32_t format = 0; format < std::size(kQuantFormats); ++format) {
@@ -852,6 +859,7 @@ void hyperRegisterTest(MetalBackend &backend, bool exact) {
                    {.input = normalized, .output = unused, .scratch = own, .nextTable = applied.input,
                     .nextSums = applied.sums},
                    down, fused);
+        if (specialized(graph)) differs("low step's specialized kernel", splits);
         run(backend, graph);
         ++runs;
         if (!same(apart, applied, kLow)) differs("low step", splits);
@@ -875,6 +883,7 @@ void hyperRegisterTest(MetalBackend &backend, bool exact) {
                    {.input = lowRows, .output = mixed, .residual = normalized, .scratch = own,
                     .nextTable = next ? applied.input : MetalBuffer{}, .nextSums = next ? applied.sums : MetalBuffer{}},
                    up, fused);
+        if (specialized(graph)) differs("mix's specialized kernel", 1);
         run(backend, graph);
         ++runs;
         if (!sameValues(exact, mixedApart, mixed, uint64_t{stored} * kHidden * 2) || !same(apart, applied, kHidden))

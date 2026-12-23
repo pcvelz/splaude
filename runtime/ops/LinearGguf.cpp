@@ -75,14 +75,18 @@ char epilogueSuffix(LinearEpilogue epilogue) noexcept {
          : epilogue == LinearEpilogue::HyperMix ? 'u'
                                                 : 'g';
 }
-// Specializes the last dispatch's pipeline, a staged, int8 or register decode tile of one tensor, to what it stores of
-// its sums (GGUF_CONSTANT_DECODE_EPILOGUE) for the epilogue of that suffix.
+// What a decode dispatch of one tensor stores of its sums (GGUF_DECODE_*) for the epilogue of that suffix.
+uint32_t decodeStore(char suffix, FloatOutput destination) noexcept {
+  return destination == FloatOutput::Float32 ? GGUF_DECODE_FLOAT32
+         : suffix == 'r'                     ? GGUF_DECODE_RESIDUAL
+         : suffix == 'g'                     ? GGUF_DECODE_UP_WITH_GATE
+         : suffix == 'l'                     ? GGUF_DECODE_HYPER_LOW_TABLE
+                                             : GGUF_DECODE_PLAIN;
+}
+// Specializes the last dispatch's pipeline, a staged or int8 decode tile of one tensor, to it
+// (GGUF_CONSTANT_DECODE_EPILOGUE).
 void specializeEpilogue(metal::CommandGraph &graph, char suffix, FloatOutput destination) {
-  graph.specialize({{GGUF_CONSTANT_DECODE_EPILOGUE, destination == FloatOutput::Float32 ? GGUF_DECODE_FLOAT32
-                                                    : suffix == 'r'                     ? GGUF_DECODE_RESIDUAL
-                                                    : suffix == 'g'                     ? GGUF_DECODE_UP_WITH_GATE
-                                                    : suffix == 'l'                     ? GGUF_DECODE_HYPER_LOW_TABLE
-                                                                                        : GGUF_DECODE_PLAIN}});
+  graph.specialize({{GGUF_CONSTANT_DECODE_EPILOGUE, decodeStore(suffix, destination)}});
 }
 const metal::MetalBuffer &epilogueInput(const LinearBuffers &b, LinearEpilogue epilogue) noexcept {
   if (epilogue == LinearEpilogue::Residual || epilogue == LinearEpilogue::HyperMix) return b.residual;
@@ -766,12 +770,14 @@ void Linear::addGgufRegister(metal::CommandGraph &graph, const LinearBuffers &b,
   }
   const auto tensor = [&](const QuantizedSegment &s, char epilogue, const metal::MetalBuffer &output,
                           const metal::MetalBuffer &aux) {
-    // The kernel reads its epilogue's input through one binding and writes HyperLow's sums through the next.
-    graph.add(std::string("gguf_decode_sg_") + s.name() + suffix,
-              {b.scratch.input, b.scratch.sums, s.plane0, s.plane1Slot(), s.meta, output, partials, counters, aux, aux},
-              GgufDecodeParams{k, config.splits, n, s.columnOffset, 0},
+    // The low step's kernel writes its sums, `aux` here, through the binding after the others' epilogue input.
+    const bool low = epilogue == 'l';
+    metal::BufferList bindings{b.scratch.input, b.scratch.sums, s.plane0, s.plane1Slot(), s.meta, output, partials,
+                               counters, aux};
+    if (low) bindings.push_back(aux);
+    graph.add(std::string("gguf_decode_sg_") + s.name() + suffix + (low ? "_t" : ""), std::move(bindings),
+              GgufDecodeParams{k, config.splits, n, s.columnOffset, 0, decodeStore(epilogue, plan.destination())},
               {s.outputSize / GGUF_TILE_COLUMNS, config.splits, 1}, {GGUF_REGISTER_THREADS, 1, 1});
-    specializeEpilogue(graph, epilogue, plan.destination());
   };
   if (w.epilogue == LinearEpilogue::HyperMix) {
     const QuantizedSegment &s = segments.front();
@@ -780,7 +786,7 @@ void Linear::addGgufRegister(metal::CommandGraph &graph, const LinearBuffers &b,
     graph.add(std::string("gguf_decode_sg_") + s.name() + suffix + "_u",
               {b.scratch.input, b.scratch.sums, s.plane0, s.plane1Slot(), s.meta, b.output, partials, counters, b.residual,
                b.nextTable ? b.nextTable : b.output, b.nextTable ? b.nextSums : b.output},
-              GgufDecodeParams{k, 1, n, 0, b.nextTable ? 1u : 0u},
+              GgufDecodeParams{k, 1, n, 0, b.nextTable ? 1u : 0u, GGUF_DECODE_HYPER_MIX},
               {hidden / GGUF_REGISTER_MIX_COLUMNS, 1, 1}, {GGUF_REGISTER_MIX_THREADS, 1, 1});
     return;
   }

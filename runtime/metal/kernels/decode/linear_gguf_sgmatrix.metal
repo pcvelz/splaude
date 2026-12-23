@@ -156,7 +156,9 @@ template <class F> inline Coef<F> coefficient(CoefSource<F> src, uint u, uint j)
 // One threadgroup: 4 simdgroups x GGUF_REGISTER_COLUMNS = GGUF_TILE_COLUMNS columns of one segment,
 // L request lanes of eight rows, one K partition (tg.y) of `splits`, into bf16 rows or, for the epilogue
 // GGUF_DECODE_FLOAT32, fp32 ones (gguf_decode_store).
-template <class F, uint L>
+// Mix is the hyper-connection mix's tile (GGUF_DECODE_HYPER_MIX) and Low the low step's (GGUF_DECODE_HYPER_LOW_TABLE):
+// template parameters, so the other kernels, whose epilogue is known at run time alone, hold neither.
+template <class F, uint L, bool Mix = false, bool Low = false>
 inline void decode(device const bfloat *table, device const float *sums, device uchar *w0,
                    device uchar *w1, device uchar *meta, device bfloat *out,
                    device coherent(device) float *partials, device atomic_uint *counters,
@@ -176,7 +178,7 @@ inline void decode(device const bfloat *table, device const float *sums, device 
   // A hyper-connection mix's up projection: a threadgroup takes the same columns of the four streams, two
   // simdgroups a stream.
   constexpr uint Streams = HYPER_CONNECTION_MAXIMUM_STREAMS;
-  const uint base = epilogue == GGUF_DECODE_HYPER_MIX
+  const uint base = Mix
                         ? sg % Streams * (p.out_stride / Streams) + tg.x * GGUF_REGISTER_MIX_COLUMNS +
                               sg / Streams * GGUF_REGISTER_COLUMNS
                         : tg.x * GGUF_TILE_COLUMNS + sg * GGUF_REGISTER_COLUMNS;
@@ -323,7 +325,7 @@ inline void decode(device const bfloat *table, device const float *sums, device 
         });
     split_release(counter, tid);
   }
-  if (epilogue == GGUF_DECODE_HYPER_MIX) {
+  if constexpr (Mix) {
     // The streams' mean of the normalized rows times the gates' sigmoid (hyper_connection_mix) and, for a next plan
     // that reads it, that plan's table: a simdgroup a row, its 32 columns whole sums of the table.
     constexpr uint Columns = GGUF_REGISTER_MIX_COLUMNS, Rows = L * kRows;
@@ -363,7 +365,7 @@ inline void decode(device const bfloat *table, device const float *sums, device 
     }
     return;
   }
-  if (epilogue == GGUF_DECODE_HYPER_LOW_TABLE) {
+  if constexpr (Low) {
     // silu(low / streams) into the up projection's table (hyper_connection_low_table16): the threadgroup's 64 columns
     // are a span, added in write_input_sums' order.
     const uint width = p.out_stride;
@@ -433,16 +435,34 @@ kernel void decode_linear_gguf_prepare(device const bfloat *input [[buffer(0)]],
                      span, row, lane, input[row * width + k], input[row * width + k + 1]);
 }
 
-// One tensor's tile, whose pipeline takes its epilogue as a constant (GGUF_CONSTANT_DECODE_EPILOGUE).
-constant uint kDecodeEpilogue [[function_constant(GGUF_CONSTANT_DECODE_EPILOGUE)]];
+// One tensor's tile, which takes its epilogue from its parameters: these kernels name no function constant
+// (GgufDecodeParams::epilogue).
 #define GGUF_SG_KERNEL(F, f, L)                                                                                  \
   kernel void gguf_decode_sg_##f##_l##L(                                                                         \
       device const bfloat *table [[buffer(0)]], device const float *sums [[buffer(1)]],                          \
       device uchar *w0 [[buffer(2)]], device uchar *w1 [[buffer(3)]], device uchar *meta [[buffer(4)]],          \
       device bfloat *out [[buffer(5)]], device coherent(device) float *partials [[buffer(6)]],                   \
       device atomic_uint *counters [[buffer(7)]], device const bfloat *aux [[buffer(8)]],                        \
-      device float *nextSums [[buffer(9)]], constant GgufDecodeParams &p [[buffer(10)]],                         \
+      constant GgufDecodeParams &p [[buffer(9)]],                                                                \
       uint2 tg [[threadgroup_position_in_grid]],                                                                 \
+      uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],                      \
+      uint lane [[thread_index_in_simdgroup]]) {                                                                 \
+    threadgroup bfloat2 lut[F::Kind == QuantCodebook ? kQuantPairTableEntries : 1];                              \
+    threadgroup gguf_sg::Coef<F> coefs[gguf_sg::kCoefs<F>];                                                      \
+    threadgroup uint arrival;                                                                                    \
+    quant_pair_table<F>(lut, tid, GGUF_REGISTER_THREADS);                                                        \
+    gguf_sg::decode<F, L>(table, sums, w0, w1, meta, out, partials, counters, aux, p, p.epilogue, tg,            \
+                          tid, sg, lane, lut, coefs, &arrival);                                                  \
+  }
+// The tile of a hyper-connection low step (GGUF_DECODE_HYPER_LOW_TABLE): it writes the next plan's table (buffer 5) and
+// sums (buffer 9).
+#define GGUF_SG_LOW(F, f, L)                                                                                     \
+  kernel void gguf_decode_sg_##f##_l##L##_t(                                                                     \
+      device const bfloat *table [[buffer(0)]], device const float *sums [[buffer(1)]],                          \
+      device uchar *w0 [[buffer(2)]], device uchar *w1 [[buffer(3)]], device uchar *meta [[buffer(4)]],          \
+      device bfloat *next [[buffer(5)]], device coherent(device) float *partials [[buffer(6)]],                  \
+      device atomic_uint *counters [[buffer(7)]], device float *nextSums [[buffer(9)]],                          \
+      constant GgufDecodeParams &p [[buffer(10)]], uint2 tg [[threadgroup_position_in_grid]],                    \
       uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],                      \
       uint lane [[thread_index_in_simdgroup]]) {                                                                 \
     threadgroup bfloat2 lut[F::Kind == QuantCodebook ? kQuantPairTableEntries : 1];                              \
@@ -450,8 +470,9 @@ constant uint kDecodeEpilogue [[function_constant(GGUF_CONSTANT_DECODE_EPILOGUE)
     threadgroup uint arrival;                                                                                    \
     threadgroup float halves[gguf_sg::kSimdgroups * L * gguf_sg::kRows];                                         \
     quant_pair_table<F>(lut, tid, GGUF_REGISTER_THREADS);                                                        \
-    gguf_sg::decode<F, L>(table, sums, w0, w1, meta, out, partials, counters, aux, p, kDecodeEpilogue, tg,       \
-                          tid, sg, lane, lut, coefs, &arrival, out, nextSums, nullptr, halves);                  \
+    gguf_sg::decode<F, L, false, true>(table, sums, w0, w1, meta, next, partials, counters, nullptr, p,          \
+                                       GGUF_DECODE_HYPER_LOW_TABLE, tg, tid, sg, lane, lut, coefs, &arrival,     \
+                                       next, nextSums, nullptr, halves);                                         \
   }
 // The tile of a hyper-connection mix's up projection with the mix as its epilogue (GGUF_DECODE_HYPER_MIX), twice the
 // threads: it binds the next plan's table and sums, which it writes where the parameters say so (spread).
@@ -470,16 +491,19 @@ constant uint kDecodeEpilogue [[function_constant(GGUF_CONSTANT_DECODE_EPILOGUE)
     threadgroup uint arrival;                                                                                    \
     threadgroup bfloat gates[HYPER_CONNECTION_MAXIMUM_STREAMS * L * gguf_sg::kRows * GGUF_REGISTER_MIX_COLUMNS]; \
     quant_pair_table<F>(lut, tid, GGUF_REGISTER_MIX_THREADS);                                                    \
-    gguf_sg::decode<F, L>(table, sums, w0, w1, meta, out, partials, counters, aux, p, GGUF_DECODE_HYPER_MIX,     \
-                          tg, tid, sg, lane, lut, coefs, &arrival, next, nextSums, gates);                       \
+    gguf_sg::decode<F, L, true>(table, sums, w0, w1, meta, out, partials, counters, aux, p,                      \
+                                GGUF_DECODE_HYPER_MIX, tg, tid, sg, lane, lut, coefs, &arrival, next,            \
+                                nextSums, gates);                                                                \
   }
 #define GGUF_SG_FORMAT(F, f) \
   GGUF_SG_KERNEL(F, f, 1) GGUF_SG_KERNEL(F, f, 2) GGUF_SG_KERNEL(F, f, 3) GGUF_SG_KERNEL(F, f, 4) \
-  GGUF_SG_MIX(F, f, 1) GGUF_SG_MIX(F, f, 2) GGUF_SG_MIX(F, f, 3) GGUF_SG_MIX(F, f, 4)
+  GGUF_SG_MIX(F, f, 1) GGUF_SG_MIX(F, f, 2) GGUF_SG_MIX(F, f, 3) GGUF_SG_MIX(F, f, 4) \
+  GGUF_SG_LOW(F, f, 1) GGUF_SG_LOW(F, f, 2) GGUF_SG_LOW(F, f, 3) GGUF_SG_LOW(F, f, 4)
 QUANT_REGISTER_FORMATS(GGUF_SG_FORMAT)
 GGUF_SG_FORMAT(FmtQ4KUniform, q4ku)
 #undef GGUF_SG_FORMAT
 #undef GGUF_SG_MIX
+#undef GGUF_SG_LOW
 #undef GGUF_SG_KERNEL
 
 // Fused projections (qkv|z|ab, q|k|v): up to three column segments of any
