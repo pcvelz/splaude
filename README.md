@@ -199,7 +199,7 @@ Splaude is Splash with the options above, so everything else in Splash applies
 unchanged: [API](docs/api.md), [settings](docs/server.md),
 [performance](docs/performance.md), [how it works](https://inco.ai/blog/splash/).
 
-- [What’s new in Splash 1.8.2](docs/release-notes/1.8.2.md)
+- [What’s new in Splash 1.9.1](docs/release-notes/1.9.1.md)
 - [Documentation](docs/README.md): configuration, API, internals, building, and testing.
 - [Issues and feedback](https://github.com/incoai/splash/issues)
 

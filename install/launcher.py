@@ -761,6 +761,7 @@ def client_launch(args, quiet=False):
         client_args=args.client_args,
         client_version=client_version,
         later_system=args.command == "pi" and _renders_later_system(args.port),
+        reasoning=models[0].get("reasoning"),
     )
     if quiet:
         return path, command, environment
@@ -900,7 +901,7 @@ def parse_args(argv=None):
         type=model_artifacts.parse_draft_model,
         metavar="DRAFT",
         help="override the family's default DFlash2 draft with a repository or local "
-        "directory containing BF16 draft weights (a local directory with --model-dir)",
+        "directory containing compatible draft weights (a local directory with --model-dir)",
     )
     model.add_argument(
         "--draft-revision",

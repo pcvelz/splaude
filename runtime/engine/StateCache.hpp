@@ -304,6 +304,11 @@ public:
   // A lease holds the state at this block (acquireDeepest), and with it the
   // block.
   [[nodiscard]] bool pinned(uint64_t kvBlock) const noexcept;
+  // The blocks unfinished requests resume from (inUse), and those of the
+  // states a lease holds (pinned), a pass over the states only while one
+  // does.
+  [[nodiscard]] std::vector<uint64_t> blocksInUse() const;
+  [[nodiscard]] std::vector<uint64_t> pinnedBlocks() const;
   // When the state at this block was last used; 0 without one.
   [[nodiscard]] uint64_t lastUsed(uint64_t kvBlock) const noexcept;
   // The key the state has in the candidate orders: its last use, or for a

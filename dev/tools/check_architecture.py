@@ -112,6 +112,8 @@ CONCRETE_MODEL_HEADERS = (
     "model/Inkling2LoopSteps.hpp",
     "model/Inkling2LoopTarget.hpp",
     "model/ModelFactory.hpp",
+    "model/MuseGlimmer.hpp",
+    "model/MuseGlimmerTarget.hpp",
     "model/Qwen3_6Moe.hpp",
     "model/Qwen3_8.hpp",
     "model/Qwen4Exp.hpp",
@@ -231,7 +233,7 @@ NOTE_ALLOWANCE: dict[str, int] = {
 # them; why each raise was made is in the git log of this line. Splaude:
 # upstream's budget plus the fork's own runtime/engine lines (the
 # --keep-replies and --hold-replies state holding).
-ENGINE_LINE_BUDGET = 36_738
+ENGINE_LINE_BUDGET = 37_555
 C_LIKE_SUFFIXES = SOURCE_SUFFIXES | {".swift"}
 HASH_COMMENT_SUFFIXES = {"", ".sh", ".bash", ".fish", ".mk", ".yml", ".yaml", ".toml"}
 C_LIKE_COMMENT = re.compile(
