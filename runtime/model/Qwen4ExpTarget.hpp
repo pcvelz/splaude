@@ -1,5 +1,4 @@
 #pragma once
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // The Qwen4 architecture's target (model/Qwen4Exp.hpp): its layers over the
 // blocks every Qwen target shares (model/QwenTarget.hpp). Every block reads
@@ -105,7 +104,7 @@ private:
   // the projection that reads `output` first takes the table the mix writes
   // (the returned input).
   ops::PreparedInput addMix(PrefillStep &step, const Qwen4HyperWeights &hyper, metal::MetalBuffer output,
-                            bool combines, const ops::Projection *next = nullptr, bool moeCombine = false) const;
+                            bool combines, const ops::Projection *next = nullptr) const;
   // Whether layer application `index`'s FFN output joins the streams in the
   // norm of the mix after it (addMix's `combines`), as a mixer's always does,
   // rather than in a combine of its own: in a decode step or a single-chunk

@@ -29,14 +29,9 @@
 // 1-row tile).
 
 // Runs the pass `run` on the matmul rows of a Max-row tile:
-// run(integral_constant<ushort, R>{}) for R = moe_matmul_rows(rows, Max),
-// plus an optional 24-row tier for Apple9 (3x8 MMA fragments vs 4x8 for 32).
-template <ushort Max, bool Row24 = false, typename Run>
+// run(integral_constant<ushort, R>{}) for R = moe_matmul_rows(rows, Max).
+template <ushort Max, typename Run>
 inline void moe_live_rows(uint rows, Run run) {
-  if constexpr (Row24 && 24 < Max) {
-    if (rows > 16 && rows <= 24)
-      return run(integral_constant<ushort, 24>{});
-  }
   const uint matmul = moe_matmul_rows(rows, Max);
   if constexpr (8 < Max) {
     if (matmul == 8)

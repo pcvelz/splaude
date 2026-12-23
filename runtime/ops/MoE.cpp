@@ -1,4 +1,3 @@
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 #include "ops/MoE.hpp"
 
 #include "metal/abi/ExecutionGeometry.h"
@@ -205,8 +204,6 @@ void addExperts(metal::CommandGraph &graph, const MoeBuffers &buffers, const Blo
   const BlockExpertProjection gate = sharedOf(weights.gate), up = sharedOf(weights.up), down = sharedOf(weights.down);
   // One pair table where gate and up share their formats, one each otherwise.
   const bool mixed = gate.routed.formatId != up.routed.formatId || gate.shared.formatId != up.shared.formatId;
-  // Apple9 (narrowRows == 8) uses 8-row MMA fragments, so 24-row matmuls trim 25% ALU for 17-24 live rows on M32 tiles.
-  const std::string row24 = (plan.tileRows() == 32 && plan.configuration().narrowRows == 8) ? "_r24" : "";
   const std::string activation(compiledRouting(shape).activationSuffix);
   const MoeGgufGateUpParams gateUpParams{hidden, intermediate, shape.experts, gate.routed.formatId,
                                          gate.shared.formatId, up.routed.formatId, up.shared.formatId,
@@ -238,7 +235,7 @@ void addExperts(metal::CommandGraph &graph, const MoeBuffers &buffers, const Blo
     graph.addresses(weights.chunks.planes());
     return;
   }
-  graph.add(kernel(gateUpPartitions) + (mixed ? "_gate_up_mixed" : "_gate_up") + slices + activation + row24,
+  graph.add(kernel(gateUpPartitions) + (mixed ? "_gate_up_mixed" : "_gate_up") + slices + activation,
             {plan.narrow() ? buffers.input : scratch.groupedInput, scratch.tileDescriptors, scratch.tileCount,
              gate.shared.plane0, gate.shared.plane1Slot(), gate.shared.meta,
              up.shared.plane0, up.shared.plane1Slot(), up.shared.meta,
@@ -248,7 +245,7 @@ void addExperts(metal::CommandGraph &graph, const MoeBuffers &buffers, const Blo
   graph.specialize(gateUpFormats);
   graph.addresses(weights.chunks.planes());
   // Down, projection 2 of the routed experts, which it reaches in the chunks.
-  graph.add(kernel(downPartitions) + "_down" + slices + row24,
+  graph.add(kernel(downPartitions) + "_down" + slices,
             {scratch.expertIntermediate, scratch.tileDescriptors, scratch.tileCount, down.shared.plane0,
              down.shared.plane1Slot(), down.shared.meta, scratch.expertOutput, slots, weights.expertScales},
             downParams, {group.down_columns, tiles, 1}, downGrid, {GGUF_STAGED_THREADS * downPartitions, 1, 1});
@@ -518,12 +515,11 @@ void MoE::addExpertOutputs(metal::CommandGraph &graph, const MoeBuffers &buffers
   }
 }
 
-// Then the combine, unless the caller defers it into a fused consumer.
 void MoE::addRouted(metal::CommandGraph &graph, const MoeBuffers &buffers,
                     const BlockMoeWeights &weights, const MoePlan &plan,
-                    const MoeCombineConvolution *convolution, bool skipCombine) {
+                    const MoeCombineConvolution *convolution) {
   addExpertOutputs(graph, buffers, weights, plan);
-  if (!skipCombine) addCombine(graph, buffers, plan, convolution);
+  addCombine(graph, buffers, plan, convolution);
 }
 
 void MoE::addCombineConvolution(metal::CommandGraph &graph, const MoeCombine &combine,

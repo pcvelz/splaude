@@ -61,8 +61,8 @@ inline auto moe_tile_input_rows(uint live) {
 // pass decodes (moe_gguf.metal's moe_formats, every format for gguf-moe's reference). Without `column_tiles` every tile
 // runs the staged tile (moe_gguf.metal's kMoeColumnTiles). Each sum is its expert's scale of the projection
 // (moe_expert_scale) times the products'.
-template <ushort Rows, uint Shared, uint Projection, ushort Partitions, bool Row24 = false, bool Chained = false,
-          class Store, class Formats = any_quant_format, class Input = device bfloat *>
+template <ushort Rows, uint Shared, uint Projection, ushort Partitions, bool Chained = false, class Store,
+          class Formats = any_quant_format, class Input>
 inline void moe_gguf_expert_tile(Input input, device const MoeTileDescriptor *tiles,
                                  device const uint *tile_count, device uchar *sw0, device uchar *sw1,
                                  device uchar *smeta, device const uint *slots, device const float *expert_scales,
@@ -141,5 +141,5 @@ inline void moe_gguf_expert_tile(Input input, device const MoeTileDescriptor *ti
     for (uint row = 0; row < tile.rows; ++row)
       store(out + ulong(row) * p.output_size + origin + simd_lane, float(park[row * GGUF_STAGED_COLUMNS + simd_lane]));
   };
-  moe_live_rows<Rows, Row24>(tile.rows, run);
+  moe_live_rows<Rows>(tile.rows, run);
 }

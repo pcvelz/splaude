@@ -1,10 +1,8 @@
 #pragma once
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 #include "metal/CommandGraph.hpp"
 #include "metal/abi/ExecutionGeometry.h"
 #include "ops/LaneRows.hpp"
-#include "ops/Linear.hpp"
 
 #include <cstdint>
 #include <span>
@@ -97,12 +95,10 @@ public:
   // group)'s history `splits` ways (1 to SPLASH_DRAFT_ATTENTION_MOST_SPLITS).
   [[nodiscard]] static DraftAttentionPlan plan(DraftAttentionShape shape, uint32_t lanes, uint32_t splits);
 
-  static PreparedInput addConvolution(metal::CommandGraph &graph,
-                                      DraftConvolutionBuffers buffers,
-                                      const DraftAttentionPlan &plan,
-                                      DraftConvolutionStage stage,
-                                      LinearScratch scratch = {},
-                                      LinearInput layout = LinearInput::Plain);
+  static void addConvolution(metal::CommandGraph &graph,
+                             DraftConvolutionBuffers buffers,
+                             const DraftAttentionPlan &plan,
+                             DraftConvolutionStage stage);
   static void addPrepare(metal::CommandGraph &graph,
                          DraftPrepareBuffers buffers,
                          const DraftAttentionPlan &plan);

@@ -1,5 +1,4 @@
 #pragma once
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 #include "metal/DeviceCapabilities.hpp"
 #include "metal/CommandGraph.hpp"
@@ -127,9 +126,6 @@ enum class LinearTile : uint8_t { GgufStaged, GgufPrefill, GgufRegister, GgufPre
 // and an up plan (LinearEpilogue).
 inline constexpr uint32_t kMaximumDecodeTileRows = GGUF_ROW_GROUP_ROWS;
 inline constexpr uint32_t kMaximumStagedRows = GGUF_STAGED_ROWS;
-[[nodiscard]] constexpr uint32_t columnKernelRows(uint32_t rows) noexcept {
-  return rows <= GGUF_COLUMN_ROWS ? GGUF_COLUMN_ROWS : GGUF_COLUMN_LINEAR_MAX_ROWS;
-}
 // The register tile computes its rows in groups of an activation table's tile
 // (Table16, metal/abi/Gguf.h): a plan of r rows stores ⌈r / 8⌉ of them, at
 // most four (its kernels' lanes, kRegisterTableTiles), so it holds plans of
@@ -501,12 +497,7 @@ public:
   // HYPER_CONNECTION_MAXIMUM_STREAMS streams of whole 64-column tiles. The
   // policy plans a HyperMix workload as it plans the plain one, so its gate
   // sums and stream average match the two dispatches bit for bit.
-  [[nodiscard]] static bool takesHyperMix(const LinearPlan &plan, const Projection &projection,
-                                          LinearInput nextInput = LinearInput::Plain) noexcept;
-  // Fused staged-tile hyper-connection up projection + stream mix (plus optional Table16 prep).
-  PreparedInput addHyperMix(metal::CommandGraph &graph, LinearBuffers buffers,
-                            const Projection &projection, const LinearPlan &plan,
-                            LinearInput nextInput = LinearInput::Plain) const;
+  [[nodiscard]] static bool takesHyperMix(const LinearPlan &plan, const Projection &projection) noexcept;
   // Returns what the scratch table describes after the dispatch. For an
   // updated projection, lora_tile adds B(Ax) to the base plan's FP32 sums
   // before applying the epilogue and rounding once.

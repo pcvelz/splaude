@@ -1,4 +1,3 @@
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 #include "ops/KernelSelection.hpp"
 
 #include "metal/abi/ExecutionGeometry.h"
@@ -230,7 +229,7 @@ LinearConfig stagedProjection(const KernelCalibration &calibration, StepKind ste
   const uint32_t tiles = tableTiles(w.rows);
   const bool gateUp = w.epilogue == LinearEpilogue::GateUp,
              onePass = gateUp && unit.oneFormat && cores >= p.onePassFromCores && w.rows <= kMaximumPairRows;
-  if (unit.registerTakes && !(p.matrixStage && k <= 512) &&
+  if (unit.registerTakes &&
       registers(p.decodeRegister, unit.formatClass, tiles, (onePass ? 2 : 1) * uint64_t{n / GGUF_TILE_COLUMNS},
                 cores))
     return {.tile = LinearTile::GgufRegister,
@@ -239,7 +238,7 @@ LinearConfig stagedProjection(const KernelCalibration &calibration, StepKind ste
   config.spread = cores >= p.spreadFromCores;
   config.sixteenRows =
       tiles == 1 && config.splits == 1 &&
-      (gateUp ? w.rows > p.columnMaxRows && !pairTensors.empty() &&
+      (gateUp ? w.rows > GGUF_COLUMN_ROWS && !pairTensors.empty() &&
                     std::all_of(pairTensors.begin(), pairTensors.end(),
                                 [&](const UnitFormats &tensor) {
                                   return stagedProjection(calibration, step, {w.matrix, w.rows}, tensor, {})
@@ -271,15 +270,14 @@ LinearConfig bf16Projection(const KernelCalibration &calibration, StepKind step,
   // projection at one row takes 18.4 us on it, 28 us on the staged tile (M5
   // Max). Its one gate/up form is the pair in one pass. It splits K by
   // columnSplits over its threadgroups of GGUF_COLUMN_COLUMNS columns.
-  if (w.rows <= p.columnMaxRows && w.epilogue != LinearEpilogue::UpWithGate && (!gateUp || unit.oneFormat))
+  if (w.rows <= GGUF_COLUMN_ROWS && w.epilogue != LinearEpilogue::UpWithGate && (!gateUp || unit.oneFormat))
     return {.tile = LinearTile::GgufColumn,
             .splits = columnSplits(p.columnSplits, n, k, unit.weightBits16, cores),
             .oneGateUpPass = gateUp};
   // A unit the int8 decode tiles take (rotated PQ2_0) keeps the staged and
   // register tiles, which host those tiles, in either activations: the matrix
   // tile runs bf16 activations alone, unmeasured against them.
-  const bool matrixShape = !p.matrixStage || w.epilogue == LinearEpilogue::HyperLow || (n <= 512 && k >= 1024);
-  if (p.matrixSplits && k / 32 >= GGUF_COLUMN_SPLITS && !unit.decodeInt8Takes && matrixShape)
+  if (p.matrixSplits && k / 32 >= GGUF_COLUMN_SPLITS && !unit.decodeInt8Takes)
     return {.tile = LinearTile::GgufMatrix,
             .splits = matrixSplits(*p.matrixSplits, n, k, unit.weightBits16, calibration.memoryBytesPerSecond)};
   return stagedProjection(calibration, step, w, unit, pairTensors);
@@ -438,8 +436,7 @@ std::vector<LinearConfig> decodeConfigurations(const KernelCalibration &calibrat
         matrixSplits(*p.matrixSplits, n, k, kLeastWeightBits16, calibration.memoryBytesPerSecond);
     return configurations;
   }
-  if (!(p.matrixStage && k <= 512) &&
-      registers(p.decodeRegister, FormatClass::FourBitsOrMore, tableTiles(w.rows), n / GGUF_TILE_COLUMNS, cores))
+  if (registers(p.decodeRegister, FormatClass::FourBitsOrMore, tableTiles(w.rows), n / GGUF_TILE_COLUMNS, cores))
     configurations.push_back(staged(p, n, k, w.rows, 0, cores, Passes::Two));
   if (w.epilogue == LinearEpilogue::GateUp && cores >= p.onePassFromCores && w.rows <= kMaximumPairRows)
     configurations.push_back(staged(p, n, k, w.rows, 0, cores, Passes::One));
@@ -570,7 +567,7 @@ MoeConfig selectMoe(const KernelCalibration &calibration, Int8Activations int8Ac
   // E (1 - (1 - k / E)^rows) where its rows route independently (a verify
   // block's route fewer), and the shared slices' tiles.
   const MoePartitionLaw &law = calibration.moe.partitions;
-  if (step == StepKind::Decode && config.expertTile == MoeExpertTile::M8 && law.waves && rows >= law.fromRows) {
+  if (step == StepKind::Decode && config.expertTile == MoeExpertTile::M8 && law.waves) {
     const double tiles =
         shape.experts * (1.0 - std::pow(1.0 - double(shape.expertsPerToken) / shape.experts, rows)) +
         shape.sharedSlices * double((rows + 7) / 8);

@@ -1,5 +1,4 @@
 #pragma once
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 // Parameters of the hyper-connection kernels (kernels/shared/hyper_connection.metal,
 // ops/HyperConnection.cpp): a residual of `streams` parallel streams of
@@ -41,9 +40,6 @@ inline constexpr bool hyper_connection_norm_compiled(uint32_t hidden) {
 // group of rows (uint32, zero before and after).
 #define HYPER_CONNECTION_NORM_STREAM_ROWS 64u
 #define HYPER_CONNECTION_NORM_GROUP_ROWS 2u
-// Fused MoE-combine norm: a threadgroup of a quarter (one stream) per row.
-#define HYPER_CONNECTION_NORM_QUARTER_THREADS (HYPER_CONNECTION_MAXIMUM_STREAMS * HYPER_CONNECTION_ROW_THREADS)
-#define HYPER_CONNECTION_NORM_QUARTER_ROWS 64u
 
 // A mix over `streams` streams of `hidden` values per row: its norm and
 // injection (norm), its low-rank gate (low, `rank` values) and its average
@@ -59,17 +55,6 @@ struct HyperConnectionParams {
 
 static_assert(sizeof(HyperConnectionParams) == 20,
               "hyper-connection parameters are 20 bytes on both sides");
-
-// Fused MoE combine + hyper-connection combine-norm (zero residual): reads
-// expert outputs, route rows, and routing weights directly into threadgroup
-// memory instead of running a separate moe_combine dispatch through h.branch.
-struct HyperMoeCombineParams {
-  HyperConnectionParams hyper;
-  uint32_t routes_per_row;
-};
-
-static_assert(sizeof(HyperMoeCombineParams) == 24,
-              "hyper-connection MoE combine parameters are 24 bytes on both sides");
 
 // The mean of each of `rows` rows of `streams` streams of `hidden` fp32
 // values (hyper_connection_stream_mean), written as bf16 at column `column`

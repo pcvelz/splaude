@@ -13,7 +13,6 @@
 #include <dispatch/dispatch.h>
 #include <mach-o/dyld.h>
 #include <mach/mach_error.h>
-#include <pthread/qos.h>
 #include <sysexits.h>
 #include <unistd.h>
 
@@ -320,7 +319,6 @@ int refuseStart(engine::FdTransport &transport, std::string_view executable) {
 // why (refuseStart), and a start whose server has gone stops: the input's end
 // before run() requests a shutdown (FdTransport).
 int serveNative(int argc, char **argv) {
-  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
   if (const std::filesystem::path caches = splashCaches(); !caches.empty())
     reportLegacyWeightCache(caches / "weights");
   engine::FdTransport transport(STDIN_FILENO, STDOUT_FILENO);

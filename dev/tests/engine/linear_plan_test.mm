@@ -1,4 +1,3 @@
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 #include "TestBuffers.hpp"
 #include "TestChecks.hpp"
 #include "ops/ExecutionPlans.hpp"
@@ -133,10 +132,10 @@ void floatOutputPlans() {
   }
 }
 
-// The matrix tile is a family's whose calibration plans it (ProjectionCalibration::matrixSplits, Apple10's,
-// Apple11's and, with Flint's staged matmul2d path, Apple9's). No plan of a family without the law holds it,
-// at any core count, rows, shape, epilogue or step, and the families with the law do plan it;
-// ggufProjectionMatrix checks that a Linear without the law refuses one handed to it.
+// The matrix tile is a family's whose calibration plans it (ProjectionCalibration::matrixSplits, Apple10's and
+// Apple11's): Apple9's kernels of it write values outside their bounds (gguf-projection on a 10-core M4). No plan of
+// a family without the law holds it, at any core count, rows, shape, epilogue or step, and the families with the law
+// do plan it; ggufProjectionMatrix checks that a Linear without the law refuses one handed to it.
 void matrixTileFamilies() {
   uint32_t planned = 0, plans = 0;
   for (const uint32_t family : {9U, 10U, 11U})
@@ -144,6 +143,7 @@ void matrixTileFamilies() {
       for (const StepKind step : {StepKind::Prefill, StepKind::Decode}) {
         const Linear linear = gpu(family, cores, step);
         const bool law = linear.calibration().projection.matrixSplits.has_value();
+        if (family == 9 && law) broke("Apple9's calibration plans the matrix tile", family, cores, {});
         for (const auto &[n, k] : {std::pair{256U, 2048U}, {512U, 2048U}, {5120U, 2048U}, {5120U, 17408U}, {16640U, 5120U}}) {
           const Projection p = blockProjection(n, k, 1);
           for (uint32_t rows = 1; rows <= 2 * kMaximumStagedRows; ++rows)
@@ -602,24 +602,13 @@ void ggufPlans() {
               linear.ggufFloatTile(961, 64, kF32) == FloatTile::NeuralAccelerator,
           "GGUF float tile rule of F32 alpha/beta");
 
-  // Apple9 decodes wide GGUF widths with the exact register tile (Table16),
-  // narrow/tall widths (n <= 512, k >= 1024) with the matrix tile, and small-K
-  // (k <= 512) with the staged tile (Flint's hybrid Apple9 routing).
+  // Apple9 decodes every GGUF width with the exact register tile, all lanes
+  // in one threadgroup, and K splits from the core count; prefill stages.
   for (const SplitAnchor &anchor : kRegisterSplitAnchors) {
     const LinearPlan plan = anchorPlan(9, anchor);
-    if (anchor.epilogue != LinearEpilogue::HyperLow && anchor.n <= 512 && anchor.k >= 1024) {
-      // Rerouted to the matrix tile (kMatrixLaw), whose split count differs
-      // from the register tiers on wide-core Apple9 GPUs.
-      require(plan.configuration().tile == LinearTile::GgufMatrix && plan.configuration().splits >= 1,
-              "Apple9 GGUF narrow/tall matrix plan");
-    } else if (anchor.k <= 512) {
-      require(plan.configuration().tile == LinearTile::GgufStaged && plan.configuration().splits >= 1,
-              "Apple9 GGUF small-K staged plan");
-    } else {
-      require(plan.configuration().tile == LinearTile::GgufRegister && plan.input() == LinearInput::Table16,
-              "Apple9 GGUF register plan");
-      requireAnchorSplits(plan, anchor, "Apple9 GGUF register split policy");
-    }
+    require(plan.configuration().tile == LinearTile::GgufRegister && plan.input() == LinearInput::Table16,
+            "Apple9 GGUF register plan");
+    requireAnchorSplits(plan, anchor, "Apple9 GGUF register split policy");
   }
   const Linear m3 = gpu(9, 40);
   for (const uint32_t rows : {8U, 32U}) {
@@ -719,10 +708,9 @@ void ggufPlans() {
       const LinearWorkload w{{1024, k}, lanes * 8, kNone};
       const LinearPlan plan = m3.plan(w, q80);
       const LinearScratchSize need = plan.scratchSize();
-      const LinearTile expected = k <= 512 ? LinearTile::GgufStaged : LinearTile::GgufRegister;
-      require(plan.configuration().tile == expected && narrow.input >= need.input &&
+      require(plan.configuration().tile == LinearTile::GgufRegister && narrow.input >= need.input &&
                   narrow.sums >= need.sums && narrow.partials >= need.partials && narrow.counters >= need.counters,
-              "Apple9 Q8_0 projections of " + std::to_string(k) + " inputs within the scratch bound");
+              "Apple9 registers Q8_0 projections of " + std::to_string(k) + " inputs within the scratch bound");
       require(m3.plan(w, q20).configuration().tile == LinearTile::GgufStaged &&
                   m3.scratchSize(q20.shape(), kMaximumDecodeTileRows).input == 0,
               "Apple9 registers a Q2_0 projection of " + std::to_string(k) + " inputs");
@@ -783,17 +771,11 @@ void ggufPlans() {
   // Apple9's staged tile splits K by the register tile's tiers of eight
   // partitions: on 40 cores 17408 x 5120 in four, 5120 x 17408 and 320 x
   // 10240 (sixteen on the register tile) in eight.
-  for (const auto [n, k, splits] : {std::tuple{17408U, 5120U, 4U}, {5120U, 17408U, 8U}}) {
+  for (const auto [n, k, splits] : {std::tuple{17408U, 5120U, 4U}, {5120U, 17408U, 8U}, {320U, 10240U, 8U}}) {
     const LinearPlan decode = m3.plan({{n, k}, 8, LinearEpilogue::None},
                                       blockProjection(n, k, 1, GGUF_FMT_IQ2XXS));
     require(decode.configuration() == LinearConfig{.tile = LinearTile::GgufStaged, .splits = splits},
             "Apple9 staged split tiers");
-  }
-  {
-    const LinearPlan narrowTall = m3.plan({{320, 10240}, 8, LinearEpilogue::None},
-                                          blockProjection(320, 10240, 1, GGUF_FMT_IQ2XXS));
-    require(narrowTall.configuration().tile == LinearTile::GgufMatrix && narrowTall.configuration().splits >= 1,
-            "Apple9 narrow/tall IQ2_XXS matrix plan");
   }
   for (const LinearConfig config :
        {LinearConfig{.tile = LinearTile::GgufRegister, .splits = 3},
@@ -962,14 +944,14 @@ void columnPlans() {
           }
       }
   for (const auto &[w, config, rule] :
-       {std::tuple{LinearWorkload{{4096, 2048}, GGUF_COLUMN_LINEAR_MAX_ROWS + 1, LinearEpilogue::None},
+       {std::tuple{LinearWorkload{{4096, 2048}, GGUF_COLUMN_ROWS + 1, LinearEpilogue::None},
                    LinearConfig{.tile = LinearTile::GgufColumn}, "more rows"},
         {LinearWorkload{{4096, 2048}, 1, LinearEpilogue::None},
          LinearConfig{.tile = LinearTile::GgufColumn, .splits = 16}, "a partition of fewer groups than simdgroups"},
         {LinearWorkload{{4096, 2048}, 1, LinearEpilogue::UpWithGate},
          LinearConfig{.tile = LinearTile::GgufColumn}, "an up-with-gate"}})
     rejects([&] { (void)Linear::plan(w, config, FloatOutput::BFloat16); },
-            "the column block tile takes up to GGUF_COLUMN_LINEAR_MAX_ROWS rows, a group per simdgroup, no up-with-gate",
+            "the column block tile takes up to GGUF_COLUMN_ROWS rows, a group per simdgroup, no up-with-gate",
             std::string("the column tile ran ") + rule);
   std::cout << "column plans: ok\n";
 }
@@ -1113,28 +1095,15 @@ void ggufCoreLaws() {
                   const uint32_t rows = lanes * 8;
                   const LinearPlan other = plan(linear, n, rows);
                   const LinearConfig c = other.configuration();
-                  const bool nonRegister = family == 9 && (c.tile == LinearTile::GgufStaged || c.tile == LinearTile::GgufMatrix);
-                  const bool staged = nonRegister || !registers(lanes, columns), tiers = !staged || family == 9;
+                  const bool staged = !registers(lanes, columns), tiers = !staged || family == 9;
                   std::optional<LinearConfig> &first = staged ? stagedConfig : registerConfig;
-                  const bool okWidth =
-                      c.tile == (staged ? c.tile : LinearTile::GgufRegister) &&
-                      (family == 9 ? (c.tile == LinearTile::GgufStaged || c.tile == LinearTile::GgufMatrix) == staged
-                                   : staged == (c.tile != LinearTile::GgufRegister)) &&
-                      (!first || (tiers ? c == *first : c.splits <= first->splits)) &&
-                      other.input() == (staged ? LinearInput::Plain : LinearInput::Table16) &&
-                      (lanes == 1 && c.splits == 1 ? !sixteen.has_value() || c.sixteenRows == *sixteen
-                                                   : !c.sixteenRows) &&
-                      other.storageRows() == (c.tile == LinearTile::GgufMatrix ? matrixStorageRows(rows)
-                                                 : c.sixteenRows               ? 16U
-                                                 : staged && rows == 24        ? 32U
-                                                                               : rows);
-                  if (!okWidth)
-                    std::cerr << "width sweep mismatch: family=" << family << " cores=" << cores << " n=" << n
-                              << " k=" << k << " epilogue=" << uint32_t(epilogue) << " segments=" << segments
-                              << " lanes=" << lanes << " tile=" << uint32_t(c.tile) << " splits=" << c.splits
-                              << " input=" << uint32_t(other.input()) << " storageRows=" << other.storageRows()
-                              << " sixteen=" << c.sixteenRows << "\n";
-                  require(okWidth, "GGUF decode plan depends on the batch width");
+                  require(c.tile == (staged ? LinearTile::GgufStaged : LinearTile::GgufRegister) &&
+                              (!first || (tiers ? c == *first : c.splits <= first->splits)) &&
+                              other.input() == (staged ? LinearInput::Plain : LinearInput::Table16) &&
+                              (lanes == 1 && c.splits == 1 ? !sixteen.has_value() || c.sixteenRows == *sixteen
+                                                           : !c.sixteenRows) &&
+                              other.storageRows() == (c.sixteenRows ? 16U : staged && rows == 24 ? 32U : rows),
+                          "GGUF decode plan depends on the batch width");
                   if (!first || !tiers) first = c;
                   if (lanes == 1) oneLane = c;
                   // The unsplit 16-row lane runs the two-lane plan.
@@ -1145,11 +1114,9 @@ void ggufCoreLaws() {
                   }
                   const uint32_t s = c.splits;
                   require(s >= 1 && s <= LinearConfig::kMaximumSplits && (s & (s - 1)) == 0 &&
-                              c.spread == (staged && family >= 10 && planned >= 16) && (!c.oneGateUpPass || (gateUp && spreads)),
+                              c.spread == (staged && planned >= 16) && (!c.oneGateUpPass || (gateUp && spreads)),
                           "GGUF decode plan split count, walk or passes");
-                  require(s == 1 || (staged && c.tile == LinearTile::GgufStaged && family == 9
-                                         ? (k / 32) % s == 0
-                                         : staged ? k / s >= 512 && (k / 32) % s == 0 : k / 256 / s >= 1),
+                  require(s == 1 || (staged ? k / s >= 512 && (k / 32) % s == 0 : k / 256 / s >= 1),
                           "GGUF decode partition below the kernel floor");
                 }
                 if (cores) {
@@ -1160,17 +1127,10 @@ void ggufCoreLaws() {
                     // a pair may run in one pass.
                     const LinearConfig doubled = plan(twice, 2 * n, rows).configuration();
                     require((gateUp && spreads != twiceSpreads) ||
-                                (doubled.tile == at.tile &&
-                                 (doubled.splits == at.splits || (at.tile == LinearTile::GgufMatrix && family == 9)) &&
-                                 doubled.oneGateUpPass == at.oneGateUpPass && doubled.sixteenRows == at.sixteenRows) ||
-                                // Apple9's matrix class is narrow/tall (n <= 512); doubling a 512-wide
-                                // grid to 1024 leaves it for register or staged by design.
-                                (family == 9 && at.tile == LinearTile::GgufMatrix && n == 512 &&
-                                 doubled.tile != LinearTile::GgufMatrix &&
-                                 doubled.oneGateUpPass == at.oneGateUpPass),
+                                (doubled.tile == at.tile && doubled.splits == at.splits &&
+                                 doubled.oneGateUpPass == at.oneGateUpPass && doubled.sixteenRows == at.sixteenRows),
                             "GGUF decode plan depends on more than the grid per core");
                     if (at.tile == LinearTile::GgufStaged && family >= 10) continue;
-                    if (at.tile == LinearTile::GgufMatrix && family == 9) continue;
                     const LinearConfig withMore = plan(more, n, rows).configuration(),
                                        wider = plan(linear, 2 * n, rows).configuration();
                     require(withMore.tile != at.tile || withMore.splits >= at.splits,

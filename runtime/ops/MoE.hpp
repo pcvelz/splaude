@@ -1,5 +1,4 @@
 #pragma once
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 
 #include "metal/CommandGraph.hpp"
 #include "metal/abi/ExecutionGeometry.h"
@@ -569,7 +568,7 @@ struct MoE final {
                          const MoeCombineConvolution *convolution = nullptr);
   static void addRouted(metal::CommandGraph &graph, const MoeBuffers &buffers,
                         const BlockMoeWeights &weights, const MoePlan &plan,
-                        const MoeCombineConvolution *convolution = nullptr, bool skipCombine = false);
+                        const MoeCombineConvolution *convolution = nullptr);
   // A combine (`combine`, its rows the step's) running a verify step's
   // convolution of its rows (`convolution`, ShortConvolution::verifyParams'),
   // in one dispatch (moe_combine_convolution): the bits the combine into

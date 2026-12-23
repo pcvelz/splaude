@@ -1,4 +1,3 @@
-// Modified by LatentMode (Flint), 2026 — derived from Splash (Apache-2.0).
 // GGUF projections through ops::Linear (runtime/ops/LinearGguf.cpp) in every format a tile takes (the register tile
 // all but F16, quant_register_format), against fp64 references over GGML's dequantized weights
 // (GgufFormatReference.hpp). Each check forces its tile with Linear::plan(workload, config), so every GPU runs both
@@ -670,12 +669,11 @@ void columnTile(MetalBackend &backend, const Linear &linear, const std::vector<u
       const Tensor w = tensor(backend, f, N, K), g = tensor(backend, f, N, K);
       const Projection up = projection({&w}, columns), gate = projection({&g}, columns);
       for (const Inputs inputs : {Inputs::Dense, Inputs::Sparse}) {
-        const uint32_t maxColumnLive = KernelCalibration::of(backend.capabilities()).projection.columnMaxRows;
-        const std::vector<float> x = activations(inputs, maxColumnLive, K);
-        const std::vector<float> residual = residuals(maxColumnLive, columns);
-        const std::vector<Dot> dots = products({&w}, columns, x, maxColumnLive);
-        const std::vector<Dot> gateDots = products({&g}, columns, x, maxColumnLive);
-        for (uint32_t live = 1; live <= maxColumnLive; ++live)
+        const std::vector<float> x = activations(inputs, GGUF_COLUMN_ROWS, K);
+        const std::vector<float> residual = residuals(GGUF_COLUMN_ROWS, columns);
+        const std::vector<Dot> dots = products({&w}, columns, x, GGUF_COLUMN_ROWS);
+        const std::vector<Dot> gateDots = products({&g}, columns, x, GGUF_COLUMN_ROWS);
+        for (uint32_t live = 1; live <= GGUF_COLUMN_ROWS; ++live)
           for (const LinearEpilogue epilogue : {LinearEpilogue::None, LinearEpilogue::Residual, LinearEpilogue::GateUp,
                                                 LinearEpilogue::HyperLow}) {
             const std::string label = std::string(fmtName(f)) + " K=" + std::to_string(K) +
@@ -733,10 +731,9 @@ void columnTile(MetalBackend &backend, const Linear &linear, const std::vector<u
       const Tensor b = tensor(backend, f1, 256, K), c = tensor(backend, f2, 256, K);
       const std::vector<const Tensor *> parts{&w, &b, &c};
       const Projection fused = projection(parts, N + 512 + kPadding);
-      const uint32_t maxColumnLive = KernelCalibration::of(backend.capabilities()).projection.columnMaxRows;
-      const std::vector<float> x = activations(Inputs::Dense, maxColumnLive, K);
-      const std::vector<Dot> dots = products(parts, fused.outputSize, x, maxColumnLive);
-      for (uint32_t live = 1; live <= maxColumnLive; ++live)
+      const std::vector<float> x = activations(Inputs::Dense, GGUF_COLUMN_ROWS, K);
+      const std::vector<Dot> dots = products(parts, fused.outputSize, x, GGUF_COLUMN_ROWS);
+      for (uint32_t live = 1; live <= GGUF_COLUMN_ROWS; ++live)
         for (const uint32_t splits : {0u, 2u}) {
         // The policy's plan (0), and two K partitions where K holds a group per simdgroup of each.
         if (splits && K / 32 < splits * GGUF_COLUMN_SPLITS) continue;
