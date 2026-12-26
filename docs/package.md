@@ -43,19 +43,30 @@ carries `formula_renames.json` (`{"splash-claude": "splaude"}`), so
 `brew upgrade` moves existing installs to the new name; the formula also keeps
 `splash-claude` as a symlink to `splaude`.
 
+`make -o build/splash package` ships an engine built on another Mac as it is:
+without `-o` `make` compiles the engine again where this Mac lacks its SDK. It
+stops where the engine was not built from this checkout's sources.
+
 Before publishing, verify that the models the README names and the draft
 repositories of `families.FAMILIES` are publicly accessible. Check the installed
 bottle on a supported Mac without developer tools; building from the source tree
 is not an installation check.
 
-The runtime package allowlists engine, Python, server and launcher files; tests,
-benchmarks and developer documents are excluded. It ships its modules'
+The runtime package holds the engine, Python and what git tracks under
+`install/` and `server/`, so no stray file or token. It ships its modules'
 bytecode, compiled at the build, as the runtime writes none and each process
 would otherwise compile what it imports (a one-shot `splash --version` starts
 in 47 ms instead of 170, the server's imports take 0.53 s instead of 1.14); it
-is checked by no time stamp, as the runtime's sources never change, and
-each build writes the same bytes. User model links survive upgrades; downloads
-remain in the Hugging Face cache.
+is checked by no time stamp, as the signed runtime's sources never change, and
+each build writes the same bytes. Homebrew deletes the bytecode from a bottle,
+so there the first run writes it, except the PDF worker's. User model links
+survive upgrades; downloads remain in the Hugging Face cache.
+
+`install/requirements.txt` pins each Python package with the SHA-256 of its
+wheels, so that a package, as `make install`, takes those files alone. The
+hashes of a new version are in what
+`pip install --dry-run --ignore-installed --only-binary=:all: --report - NAME==VERSION`
+prints with Python 3.12, 3.13 and 3.14.
 
 ## Private test releases
 
