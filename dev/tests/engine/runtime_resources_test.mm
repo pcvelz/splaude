@@ -1119,7 +1119,8 @@ void testRuntimesOfOtherLanesWarm(const char *metallibPath) {
   }
 }
 
-// Widths 2 and 3 prepared without a step (RuntimeModel::prepareDecodeBatches), or not, which the check must see.
+// Widths 2 and 3 prepared without a step (RuntimeModel::prepareDecodeBatches), or not: the register tile's epilogues
+// are parameters, so width 1 creates every pipeline of theirs.
 void testAPreparedWidthCreatesNothingWhileServing(const char *metallibPath) {
   for (const bool prepared : {false, true}) {
     const test::TemporaryDirectory root(std::string("splash-prepared-width-") + (prepared ? "on" : "off"));
@@ -1174,12 +1175,9 @@ void testAPreparedWidthCreatesNothingWhileServing(const char *metallibPath) {
       }
       for (const ModelBatchItem &item : items) executor.end(item.requestId);
     });
-    if (prepared)
-      require(backend.pipelinesCreatedWhileServing() == 0,
-              "a width prepared without its warmup created pipelines while serving: " + log);
-    else
-      require(backend.pipelinesCreatedWhileServing() > 0,
-              "a width neither warmed nor prepared created no pipeline serving: the check sees nothing");
+    require(backend.pipelinesCreatedWhileServing() == 0,
+            std::string("a width ") + (prepared ? "prepared without its warmup" : "neither warmed nor prepared") +
+                " created pipelines while serving: " + log);
   }
 }
 
