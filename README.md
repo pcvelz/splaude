@@ -57,13 +57,17 @@ What each setting does:
   summary calls too); every one is answered with the loaded model.
 - `--reasoning-effort none`: no thinking on Claude Code's turns; in our runs
   thinking never rescued a stuck tool loop on Qwen3.8-27B and only slowed every
-  turn. Qwen3.8-Flash-Next is the exception: leave the option out.
+  turn. Qwen3.8-Flash-Next is the exception: leave the option out. Models that
+  cannot turn thinking off (Muse Glimmer, Mistral 5 Nano) reason at their least
+  effort when asked for `none`.
 - Sampling: Claude Code sends no sampling settings, so a request gets the
   model's published ones. To set more, such as `presence_penalty=1.5` (which
   keeps long tool loops from repeating themselves), put the fields in the
   request body through a proxy; with llama-swap that is its `setParams`.
 - `--max-context 262144`: the context Claude Code may fill. Lower it when the
   model leaves little memory for the cache; 131072 is plenty for most sessions.
+  For a model that loads whole, a value the Mac cannot hold is refused before
+  its weights load.
 - `--kv-format int8`: halves the memory of the context cache.
 - `--idle-release off`: keeps the model loaded between turns, so the next
   turn starts at once.
@@ -118,13 +122,19 @@ that model's exact shape.
 | Flint | `unsloth/flint-GGUF:UD-Q4_K_XL` |
 | Inkling-2-Mini | `unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M` |
 | Muse-Glimmer-1.5-30B | `meta-models/Muse-Glimmer-1.5-30B-GGUF:INT4-Q4_K` |
+| Mistral-5-Nano | `ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_XXS` |
 
 Qwen3.8-27B includes Ternary Bonsai 2 and 2.5, with vision:
 `prism-ml/Ternary-Bonsai-2.5-27B-GGUF:PQ2_0` (7.2 GB).
 Qwen4-35B-A3B also loads [oQh v2](docs/models.md#oqh-v2) checkpoints.
+Mistral 5 Nano also reads images, and its context goes to 1M tokens where
+memory permits.
 
 Each model loads in many sizes, 1-bit to 8-bit GGUF and 2-bit to 8-bit MLX,
 so smaller Macs can run a smaller version. Full list: [models](docs/models.md).
+
+`splaude list` shows the installed models and their sizes, and
+`splaude remove MODEL` deletes one.
 
 Splash also loads AWQ, GPTQ, AutoRound and compressed-tensors checkpoints,
 block-scaled FP8 and 16-bit weights, and applies a PEFT LoRA adapter at run
@@ -194,7 +204,7 @@ Every option is off unless you set it. Splaude also has faster Q6_K decoding: 11
 
 | Option | What it does | Upstream |
 |---|---|---|
-| `--ple FILE` | With `--model-dir`, load a Qwen4-35B-A3B or Qwen3.8-Flash-Next GGUF's n-gram table from another GGUF file, such as Unsloth's Q8_0 table under a quant that ships an IQ4_NL one, as llama.cpp's `--ple` does. | Splaude only |
+| `--ple FILE` | With `--model-dir`, load a Qwen4-35B-A3B or Qwen3.8-Flash-Next GGUF's n-gram table from another GGUF file, such as Unsloth's Q8_0 table under a quant that ships an IQ4_NL one, as llama.cpp's `--ple` does. | open PR, [#1069](https://github.com/incoai/splash/pull/1069) |
 
 ## More
 
@@ -202,8 +212,8 @@ Splaude is Splash with the options above, so everything else in Splash applies
 unchanged: [API](docs/api.md), [settings](docs/server.md),
 [performance](docs/performance.md), [how it works](https://inco.ai/blog/splash/).
 
+- [What's new in Splaude 1.10.3](https://github.com/pcvelz/splaude/releases/tag/1.10.3)
 - [What's new in Splaude 1.10.2](https://github.com/pcvelz/splaude/releases/tag/1.10.2)
-- [What's new in Splaude 1.10.1](https://github.com/pcvelz/splaude/releases/tag/1.10.1)
 - [Documentation](docs/README.md): configuration, API, internals, building, and testing.
 - [Issues and feedback](https://github.com/incoai/splash/issues)
 
