@@ -83,6 +83,7 @@ SERVER_FILES = (
     "serve_record.py",
     "replies.py",
     "chat.html",
+    "nemochonk.jinja",
     "favicon.svg",
 )
 # How each API dialect answers (server/dialects).

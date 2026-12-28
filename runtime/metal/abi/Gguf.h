@@ -31,7 +31,8 @@ inline constexpr uint32_t gguf_fragment_simdgroups(uint32_t rows) {
 #define GGUF_CONSTANT_DECODE_EPILOGUE 4
 // What a staged or register decode dispatch of one tensor stores of its sums:
 // bf16 of the sum, of the sum plus the residual, or of its bf16 value times
-// silu of the gate, the sum itself in fp32 rows (the logits), or, on the
+// silu of the gate, the sum itself in fp32 rows (the logits), bf16 of
+// relu(16 tanh(sum / 16))^2, or, on the
 // register tile, a hyper-connection low step into the next plan's table. The
 // staged tile's pipeline takes the choice as a constant
 // (GGUF_CONSTANT_DECODE_EPILOGUE), the register tile's plain kernel from its
@@ -47,6 +48,9 @@ inline constexpr uint32_t gguf_fragment_simdgroups(uint32_t rows) {
 // The hyper-connection mix's register tile: a stream's columns a threadgroup, in two simdgroups a stream.
 #define GGUF_REGISTER_MIX_COLUMNS 32u
 #define GGUF_REGISTER_MIX_THREADS 256u
+// Clamped square is upstream's epilogue after the fork's two hyper-connection
+// values, so the fork's staged and register dispatches keep their numbering.
+#define GGUF_DECODE_CLAMPED_SQUARE 6u
 // Whether the int8 prefill tile of looked-up codes loads the next 32 inputs' activations beside its products.
 #define GGUF_CONSTANT_PREFILL_INT8_AHEAD 5
 // The simdgroups that share a tile, each a part of its inputs, or two its gate and its up, and whether a last tile of
@@ -195,7 +199,8 @@ static_assert(sizeof(GgufPrefillMixParams) == 32, "GGUF prefill mix parameters a
 #define GGUF_PREFILL_INT8_THREADS (GGUF_PREFILL_INT8_SIMDGROUPS * 32u)
 // The width of a dispatch grid of more than one row, which the threadgroups' indices fill row by row.
 #define GGUF_PREFILL_INT8_GRID 16u
-// The quantize kernel's threadgroup: this many simdgroups, each a pair of groups over this many rows.
+// The quantize kernels' threadgroup: this many simdgroups, each a pair of groups over this many rows, or by row tiles
+// 1,024 inputs of every eighth row of a tile.
 #define GGUF_PREFILL_INT8_QUANTIZE_SIMDGROUPS 8u
 #define GGUF_PREFILL_INT8_QUANTIZE_ROWS 4u
 // The most row tiles a threadgroup looks codes up for, and the inputs it looks up at a time.

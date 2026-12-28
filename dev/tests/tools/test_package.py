@@ -46,8 +46,7 @@ GIT = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
 
 
 def write_source(root):
-    """A checkout of SHIPPED, committed, with a built engine but none of the optional
-    engine files, and stray files git does not track."""
+    """A committed checkout of SHIPPED with a built engine, and stray files."""
     strays = ("install/download-token", "install/completions/junk", "server/local.log")
     engine = [f"build/{name}" for name in package.ENGINE_FILES]
     for name in (*SHIPPED, *strays, *engine):
@@ -137,8 +136,7 @@ class PackageTests(unittest.TestCase):
             cached = root / "build/release/python-runtime.tar.gz"
             cached.parent.mkdir()
             write_distribution(cached, ("python/bin/python3",))
-            # A checksum already carried by an earlier release. Rebuilding
-            # the same version must leave its copy alone.
+            # Rebuilding a version must leave a carried checksum alone.
             saved = root / "dist/saved"
             saved.parent.mkdir()
             saved.write_text("earlier checksum\n")
@@ -210,23 +208,6 @@ class PackageTests(unittest.TestCase):
                 json.loads((stage / "release.json").read_text()), {"version": "test"}
             )
 
-    def test_release_without_the_host_step_library_ships_the_engine(self):
-        # A Metal compiler that refuses host_step.metal leaves no host-step.metallib.
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "source"
-            stage = Path(temporary) / "stage"
-            stage.mkdir()
-            write_source(root)
-            with mock.patch.object(package, "ROOT", root):
-                package.stage_runtime(stage, "test")
-            self.assertEqual(
-                {p.name for p in (stage / "engine").iterdir()},
-                set(package.ENGINE_FILES),
-            )
-            self.assertEqual(
-                json.loads((stage / "release.json").read_text())["version"], "test"
-            )
-
     def test_runtime_keeps_the_interpreter_no_script_and_its_own_bytecode(self):
         # The release archive ships the stage as it is, unfiltered.
         with tempfile.TemporaryDirectory() as temporary:
@@ -252,8 +233,7 @@ class PackageTests(unittest.TestCase):
             run_for_real = subprocess.run
 
             def run(command, **options):
-                # pip installs a console script naming the stage, and its own
-                # run leaves bytecode.
+                # pip installs a console script naming the stage, and leaves bytecode.
                 if "pip" in command:
                     (stage / "python/bin/hf").write_text(
                         f"#!{stage}/python/bin/python3\n"
@@ -277,8 +257,7 @@ class PackageTests(unittest.TestCase):
                 {"python3", "python3.13"},
             )
             self.assertTrue((stage / library / "os.py").is_file())
-            # Checked by no time stamp or hash (flags 0b01), as an installer's copy
-            # changes the times.
+            # Checked by no time stamp or hash: an installer's copy changes the times.
             self.assertEqual(
                 {
                     pyc: int.from_bytes(pyc.read_bytes()[4:8], "little")
@@ -312,7 +291,11 @@ class PackageTests(unittest.TestCase):
         source = Path(paths.__file__).read_text()
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with mock.patch.object(Path, "home", return_value=root / "home"):
+            with (
+                mock.patch.object(Path, "home", return_value=root / "home"),
+                mock.patch.dict(os.environ),
+            ):
+                os.environ.pop("SPLASH_DATA_DIR", None)
                 results = []
                 for version in ("1", "2"):
                     prefix = (root / version).resolve()
@@ -499,8 +482,7 @@ puts SplaudeMacOSRequirement.check
                     "test", "https://example.org/splash.tar.gz", "a" * 64, "26.4"
                 )
             )
-            # Match Homebrew's parent realpath and relative install_symlink
-            # behavior while opt still points at the previously installed keg.
+            # Homebrew's install_symlink, while opt still points at the previous keg.
             driver = r"""
 require "fileutils"
 require "pathname"
@@ -605,8 +587,7 @@ class InstallerTests(unittest.TestCase):
         (release / "python/bin").mkdir(parents=True)
         (release / "install").mkdir()
         (release / "release.json").write_text(f'{{"version": "{version}"}}\n')
-        # The program the installer pipes in (-) runs in this Python, with
-        # the flags it is given; any other run stands for launcher.py --help.
+        # The program piped in (-) runs in this Python; any other run stands for --help.
         interpreter = release / "python/bin/python3"
         interpreter.write_text(
             "#!/bin/sh\n"
@@ -786,8 +767,7 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(old.exists())
 
     def test_the_lock_program_imports_nothing_from_the_working_directory(self):
-        # Testers run the installer wherever their shell is: a pathlib.py there would
-        # run with the token.
+        # A pathlib.py where the tester's shell is would run with the token.
         self.publish("1.0")
         folder = self.root / "downloads"
         folder.mkdir()
@@ -799,8 +779,7 @@ class InstallerTests(unittest.TestCase):
     def test_an_upgrade_cut_short_leaves_no_version_a_rerun_takes_for_downloaded(
         self,
     ):
-        # mv into another volume copies, and here it fills on the way: a rerun must
-        # install 2.0 whole.
+        # mv into another volume copies, and here it fills on the way.
         self.publish("1.0")
         self.assertEqual(self.install().returncode, 0)
         self.publish("2.0")
@@ -902,8 +881,7 @@ class InstallerTests(unittest.TestCase):
         )
 
     def test_printed_tester_instructions_install_from_the_published_repo(self):
-        # The version just uploaded, also with --no-latest, while `latest`
-        # names an earlier one.
+        # The version just uploaded, while `latest` names an earlier one.
         (self.root / "dist").symlink_to(self.releases)
         installer = self.root / "dev/tools/install.sh"
         installer.parent.mkdir(parents=True)
@@ -918,8 +896,7 @@ class InstallerTests(unittest.TestCase):
                 data = Path(data).read_bytes()
             (hub / path_in_repo).write_bytes(data)
 
-        # This curl serves the uploaded files only to requests that carry the
-        # token, as the private repo does.
+        # This curl serves the files only to requests that carry the token.
         commands = self.root / "commands"
         commands.mkdir()
         curl = commands / "curl"

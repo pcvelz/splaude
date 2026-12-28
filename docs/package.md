@@ -45,7 +45,10 @@ carries `formula_renames.json` (`{"splash-claude": "splaude"}`), so
 
 `make -o build/splash package` ships an engine built on another Mac as it is:
 without `-o` `make` compiles the engine again where this Mac lacks its SDK. It
-stops where the engine was not built from this checkout's sources.
+stops where the engine was not built from this checkout's sources, but looks at
+`build/splash` alone: compare the SHA-256 of `splash.metallib` and
+`host-step.metallib` in the archive with those of the Mac that built them.
+Kernels of another version, or a missing `host-step.metallib`, go unnoticed.
 
 Before publishing, verify that the models the README names and the draft
 repositories of `families.FAMILIES` are publicly accessible. Check the installed
